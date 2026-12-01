@@ -138,6 +138,18 @@
     hostlist: "slurm-cluster"
   when: slurm_enable_monitoring and (slurm_enable_log_search | default(false) | bool)
 
+- name: Remove log search | Remove alloy log collector
+  import_playbook: slurm-cluster/alloy-remove.yml
+  vars:
+    hostlist: "slurm-cluster"
+  when: not (slurm_enable_log_search | default(false) | bool)
+
+- name: Remove log search | Remove loki
+  import_playbook: slurm-cluster/loki-remove.yml
+  vars:
+    hostlist: "{{ slurm_monitoring_group | default('slurm-metric') }}"
+  when: not (slurm_enable_log_search | default(false) | bool)
+
 - name: Set up rsyslog forwarding from compute nodes to head node | Install rsyslog server
   import_playbook: generic/rsyslog-server.yml
   vars:

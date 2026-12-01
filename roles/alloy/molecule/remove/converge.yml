@@ -1,0 +1,11 @@
+---
+# The OFF path. Docker and systemd service steps are tagged molecule-notest
+# (skipped in containers); a lab run covers them. A second converge must
+# report zero changes (molecule idempotence check).
+- name: Converge
+  hosts: all
+  tasks:
+    - name: Remove alloy
+      include_role:
+        name: alloy
+        tasks_from: remove.yml

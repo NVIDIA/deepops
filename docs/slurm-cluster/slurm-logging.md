@@ -30,4 +30,4 @@ Labels: `host`, `job` (`systemd-journal` or `slurm`), `unit`, `level`, `transpor
 
 - Loki listens on port 3100 with no authentication. Keep it on the cluster network (see `docs/misc/firewall.md`).
 - Alloy reads Slurm logs from `/var/log/slurm/*.log`; change `alloy_slurm_log_paths` if your logs live elsewhere.
-- Disable by setting the flag back to `false` and running `systemctl disable --now docker.loki.service docker.alloy.service` on the nodes; Grafana drops the Loki data source on its next run. The `deepops_loki_data` Docker volume keeps old logs until you remove it.
+- Disable by setting the flag back to `false` and re-running the Slurm playbook (`ansible-playbook playbooks/slurm-cluster.yml`). It stops and removes the Loki and Alloy services and containers and deletes their configuration; Grafana drops the Loki data source. A second run reports no changes. To clean up only this, run `ansible-playbook playbooks/slurm-cluster/alloy-remove.yml playbooks/slurm-cluster/loki-remove.yml`. The `deepops_loki_data` and `deepops_alloy_data` Docker volumes keep old logs and positions until you remove them with `docker volume rm`.

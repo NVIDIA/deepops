@@ -1,0 +1,14 @@
+---
+# Simulate a cluster that had log search on: configuration and a unit file exist.
+- name: Prepare
+  hosts: all
+  tasks:
+    - name: Write loki configuration
+      include_role:
+        name: loki
+        tasks_from: config.yml
+    - name: Create a unit file as the ON run would
+      copy:
+        dest: /etc/systemd/system/docker.loki.service
+        content: "[Unit]\nDescription=loki\n"
+        mode: "0644"

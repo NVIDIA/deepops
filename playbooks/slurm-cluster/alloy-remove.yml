@@ -1,0 +1,8 @@
+---
+- hosts: "{{ hostlist | default('all') }}"
+  become: yes
+  tasks:
+    - name: remove alloy
+      include_role:
+        name: alloy
+        tasks_from: remove.yml

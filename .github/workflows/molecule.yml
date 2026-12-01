@@ -49,3 +49,4 @@ jobs:
           ansible-galaxy collection install --force -r ./requirements.yml
           cd "${{ matrix.deepops-role }}"
           molecule test
+          if [ -d molecule/remove ]; then molecule test -s remove; fi

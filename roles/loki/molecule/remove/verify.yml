@@ -1,0 +1,15 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Check leftovers
+      stat:
+        path: "{{ item }}"
+      register: left
+      loop:
+        - /etc/systemd/system/docker.loki.service
+        - /etc/loki
+    - name: Everything is gone
+      assert:
+        that: left.results | map(attribute='stat.exists') | select | list | length == 0
