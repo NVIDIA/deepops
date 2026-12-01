@@ -1,0 +1,53 @@
+---
+# Remove alloy when log search is switched off. Idempotent: does nothing when the
+# unit is already gone. The Docker data volume is kept so old logs are not lost.
+- name: check for alloy systemd unit
+  stat:
+    path: "/etc/systemd/system/{{ alloy_svc_name }}"
+  register: alloy_unit
+
+- name: stop and disable alloy service
+  systemd:
+    name: "{{ alloy_svc_name }}"
+    state: stopped
+    enabled: no
+  when: alloy_unit.stat.exists
+  tags:
+    - molecule-notest
+
+- name: remove alloy systemd unit file
+  file:
+    path: "/etc/systemd/system/{{ alloy_svc_name }}"
+    state: absent
+  register: alloy_unit_removed
+
+- name: reload systemd after removing alloy unit
+  systemd:
+    daemon_reload: yes
+  when: alloy_unit_removed.changed
+  tags:
+    - molecule-notest
+
+- name: check for docker
+  stat:
+    path: /usr/bin/docker
+  register: alloy_docker
+
+- name: look for a leftover alloy container
+  command: "docker ps -a -q --filter name=^{{ alloy_svc_name }}$"
+  register: alloy_container
+  changed_when: false
+  when: alloy_docker.stat.exists
+  tags:
+    - molecule-notest
+
+- name: remove leftover alloy container
+  command: "docker rm -f {{ alloy_container.stdout_lines | join(' ') }}"
+  when: alloy_docker.stat.exists and (alloy_container.stdout_lines | default([]) | length > 0)
+  tags:
+    - molecule-notest
+
+- name: remove alloy configuration
+  file:
+    path: "{{ alloy_config_dir }}"
+    state: absent

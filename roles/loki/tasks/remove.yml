@@ -1,0 +1,53 @@
+---
+# Remove loki when log search is switched off. Idempotent: does nothing when the
+# unit is already gone. The Docker data volume is kept so old logs are not lost.
+- name: check for loki systemd unit
+  stat:
+    path: "/etc/systemd/system/{{ loki_svc_name }}"
+  register: loki_unit
+
+- name: stop and disable loki service
+  systemd:
+    name: "{{ loki_svc_name }}"
+    state: stopped
+    enabled: no
+  when: loki_unit.stat.exists
+  tags:
+    - molecule-notest
+
+- name: remove loki systemd unit file
+  file:
+    path: "/etc/systemd/system/{{ loki_svc_name }}"
+    state: absent
+  register: loki_unit_removed
+
+- name: reload systemd after removing loki unit
+  systemd:
+    daemon_reload: yes
+  when: loki_unit_removed.changed
+  tags:
+    - molecule-notest
+
+- name: check for docker
+  stat:
+    path: /usr/bin/docker
+  register: loki_docker
+
+- name: look for a leftover loki container
+  command: "docker ps -a -q --filter name=^{{ loki_svc_name }}$"
+  register: loki_container
+  changed_when: false
+  when: loki_docker.stat.exists
+  tags:
+    - molecule-notest
+
+- name: remove leftover loki container
+  command: "docker rm -f {{ loki_container.stdout_lines | join(' ') }}"
+  when: loki_docker.stat.exists and (loki_container.stdout_lines | default([]) | length > 0)
+  tags:
+    - molecule-notest
+
+- name: remove loki configuration
+  file:
+    path: "{{ loki_config_dir }}"
+    state: absent
