@@ -4,11 +4,44 @@
     repo: ppa:graphics-drivers/ppa
     state: absent
 
+# Default: install NVIDIA's cuda-keyring package. It writes an apt source that
+# points at developer.download.nvidia.com, so it cannot be used offline.
 - name: Ubuntu | install CUDA keyring
   apt:
     deb: "{{ nvidia_driver_ubuntu_cuda_keyring_url }}"
     state: "present"
   environment: "{{ proxy_env if proxy_env is defined else {} }}"
+  when: nvidia_driver_ubuntu_cuda_repo_gpgkey_url | default('', true) | length == 0
+
+# Mirror: when nvidia_driver_ubuntu_cuda_repo_gpgkey_url is set, add the CUDA
+# repository at nvidia_driver_ubuntu_cuda_repo_baseurl with that key instead.
+- name: Ubuntu | configure mirrored CUDA repository
+  when: nvidia_driver_ubuntu_cuda_repo_gpgkey_url | default('', true) | length > 0
+  block:
+    - name: Ubuntu | download CUDA mirror key
+      get_url:
+        url: "{{ nvidia_driver_ubuntu_cuda_repo_gpgkey_url }}"
+        dest: "{{ nvidia_driver_ubuntu_cuda_mirror_keyring_ascii_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+      register: cuda_mirror_key
+      environment: "{{ proxy_env if proxy_env is defined else {} }}"
+
+    - name: Ubuntu | install CUDA mirror keyring
+      command:
+        cmd: "gpg --dearmor --yes -o {{ nvidia_driver_ubuntu_cuda_mirror_keyring_path }} {{ nvidia_driver_ubuntu_cuda_mirror_keyring_ascii_path }}"
+      when: cuda_mirror_key.changed
+      changed_when: true
+
+    - name: Ubuntu | configure CUDA mirror apt source
+      copy:
+        content: |
+          deb [signed-by={{ nvidia_driver_ubuntu_cuda_mirror_keyring_path }}] {{ nvidia_driver_ubuntu_cuda_repo_baseurl }} /
+        dest: "{{ nvidia_driver_ubuntu_cuda_mirror_apt_source_path }}"
+        owner: root
+        group: root
+        mode: "0644"
 
 - name: Ubuntu | force apt update
   apt:
