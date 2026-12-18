@@ -27,6 +27,7 @@ DCGM_PACKAGE="${DCGM_PACKAGE:-datacenter-gpu-manager}" # roles/nvidia_dcgm dcgm_
 DOCKER_VERSION="${DOCKER_VERSION:-28.3.3}"            # kubespray docker_version 28.3
 CONTAINERD_VERSION="${CONTAINERD_VERSION:-1.6.32-1}"   # kubespray docker_containerd_version 1.6.32
 WITH_HPCSDK="${WITH_HPCSDK:-0}"                        # 1 = include the NVIDIA HPC SDK (several GB)
+RESUME="${RESUME:-0}"                                  # 1 = reuse apt packages already in OUT_DIR
 
 # Versions scripts/setup.sh installs; keep in sync with that file.
 ANSIBLE_VERSION="${ANSIBLE_VERSION:-10.7.0}"
@@ -49,7 +50,15 @@ esac
 [ -n "${TARGET_KERNELS}" ] || die "set TARGET_KERNELS to 'uname -r' of the target nodes (space separated); linux-headers and linux-tools must match the running kernel"
 for c in docker git curl gpg; do command -v "${c}" >/dev/null || die "'${c}' is required on the bundle host"; done
 docker info >/dev/null 2>&1 || die "docker is not running or not usable by this user"
-[ ! -e "${OUT_DIR}" ] || die "${OUT_DIR} already exists; remove it or set OUT_DIR"
+if [ -e "${OUT_DIR}" ]; then
+    [ "${RESUME}" = "1" ] || die "${OUT_DIR} already exists; remove it, set OUT_DIR, or set RESUME=1 to keep its downloaded apt packages"
+    # Keep only the downloaded debs; everything else (repository copy, key,
+    # indexes, files, images) is rebuilt so the result matches a fresh run.
+    log "RESUME=1: reusing apt packages in ${OUT_DIR}/mirror/apt/${CODENAME}"
+    rm -rf "${OUT_DIR}/deepops" "${OUT_DIR}/images" "${OUT_DIR}/wheels" "${OUT_DIR}/mirror/files" \
+        "${OUT_DIR}/mirror/wheels" "${OUT_DIR}/mirror/nvidia-docker" "${OUT_DIR}"/mirror/apt/deepops-airgap.* \
+        "${OUT_DIR}/airgap.yml" "${OUT_DIR}/serve.sh" "${OUT_DIR}/MANIFEST" "${OUT_DIR}.work"
+fi
 
 # qualify IMAGE: fully qualified reference. podman refuses ambiguous short
 # names without a TTY, and docker accepts the qualified form too.
