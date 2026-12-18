@@ -116,7 +116,7 @@ ENROOT_VERSION=$(role_default "${D}/galaxy/nvidia.enroot/defaults/main.yml" enro
 ENROOT_RELEASE=$(role_default "${D}/galaxy/nvidia.enroot/defaults/main.yml" enroot_release)
 HWLOC_TAG="v${HWLOC_VERSION%.*}"
 F="${OUT_DIR}/mirror/files"
-fetch() { log "  ${2}"; curl -fsSL --retry 3 -o "${F}/${2}" "${1}"; }
+fetch() { log "  ${2}"; curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "${F}/${2}" "${1}"; }
 log "downloading source tarballs"
 fetch "https://download.schedmd.com/slurm/slurm-${SLURM_VERSION}.tar.bz2" "slurm-${SLURM_VERSION}.tar.bz2"
 fetch "https://download.open-mpi.org/release/hwloc/${HWLOC_TAG}/hwloc-${HWLOC_VERSION}.tar.gz" "hwloc-${HWLOC_VERSION}.tar.gz"

@@ -138,7 +138,9 @@ while read -r url fname; do
     esac
     [ -s "${dest}/${fname}" ] || echo "${url} ${dest}/${fname}"
 done < "${WORK}/uris.txt" > "${WORK}/todo.txt"
-xargs -r -P 8 -n 2 sh -c 'curl -fsSL --retry 3 -o "$2" "$1" || { echo "download failed: $1" >&2; exit 255; }' _ < "${WORK}/todo.txt"
+# Write to .part and rename, so an interrupted download is never taken for a
+# complete file. --retry-all-errors also retries connection resets.
+xargs -r -P 4 -n 2 sh -c 'curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 -o "$2.part" "$1" && mv "$2.part" "$2" || { echo "download failed: $1" >&2; exit 255; }' _ < "${WORK}/todo.txt"
 
 # serve.sh installs docker on the mirror host from file:// repositories
 cp -n "${APT_OUT}"/docker/pool/*.deb "${APT_OUT}/base/" 2>/dev/null || true
