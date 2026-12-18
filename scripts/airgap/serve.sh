@@ -44,10 +44,14 @@ for rel in ubuntu22.04:jammy ubuntu24.04:noble; do
     echo "deb http://${MIRROR_HOST}:${HTTP_PORT}/apt/${rel##*:}/libnvidia-container/stable/deb/\$(ARCH) /" > "${d}/nvidia-docker.list"
 done
 
-# 3. Load images
+# 3. Load images. Tag by the name docker load reports: an archive saved by
+# podman can carry a different name (localhost/..., docker.io/...) than images.txt.
 log "loading images"
-while read -r tar ref target; do
-    docker load -q -i "${BUNDLE_DIR}/images/${tar}" >/dev/null
+LOADED="$(mktemp)"
+while read -r tar _ target; do
+    name=$(docker load -i "${BUNDLE_DIR}/images/${tar}" | awk '/Loaded image/ {print $NF}' | tail -1)
+    [ -n "${name}" ] || die "docker load printed no image name for ${tar}"
+    echo "${name} ${target}" >> "${LOADED}"
 done < "${BUNDLE_DIR}/images/images.txt"
 
 # 4. HTTP mirror and registry containers (restart=always survives reboots)
@@ -58,8 +62,9 @@ start() { # start NAME ARGS...
     fi
     docker run -d --restart=always --name "${name}" "$@" >/dev/null
 }
-NGINX_IMAGE=$(manifest nginx_image)
-REGISTRY_IMAGE=$(awk '$3 ~ /^library\/registry:/ {print $2}' "${BUNDLE_DIR}/images/images.txt")
+NGINX_IMAGE=$(awk '$2 ~ /^library\/nginx:/ {print $1}' "${LOADED}")
+REGISTRY_IMAGE=$(awk '$2 ~ /^library\/registry:/ {print $1}' "${LOADED}")
+[ -n "${NGINX_IMAGE}" ] || die "nginx image not listed in images/images.txt"
 [ -n "${REGISTRY_IMAGE}" ] || die "registry image not listed in images/images.txt"
 mkdir -p "${REGISTRY_DATA}"
 start deepops-airgap-http -p "${HTTP_PORT}:80" -v "${BUNDLE_DIR}/mirror:/usr/share/nginx/html:ro" "${NGINX_IMAGE}"
@@ -68,11 +73,12 @@ for _ in $(seq 30); do curl -fs "http://127.0.0.1:${REGISTRY_PORT}/v2/" >/dev/nu
 
 # 5. Push images (localhost needs no insecure-registry setting)
 log "pushing images to 127.0.0.1:${REGISTRY_PORT}"
-while read -r tar ref target; do
-    docker tag "${ref}" "127.0.0.1:${REGISTRY_PORT}/${target}"
+while read -r name target; do
+    docker tag "${name}" "127.0.0.1:${REGISTRY_PORT}/${target}"
     docker push -q "127.0.0.1:${REGISTRY_PORT}/${target}" >/dev/null
     log "  ${target}"
-done < "${BUNDLE_DIR}/images/images.txt"
+done < "${LOADED}"
+rm -f "${LOADED}"
 
 # 6. Self-check
 curl -fs "http://127.0.0.1:${HTTP_PORT}/apt/${CODENAME}/base/InRelease" >/dev/null || die "HTTP mirror does not serve apt/${CODENAME}/base/InRelease"

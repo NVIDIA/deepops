@@ -48,6 +48,19 @@ for c in docker git curl gpg; do command -v "${c}" >/dev/null || die "'${c}' is 
 docker info >/dev/null 2>&1 || die "docker is not running or not usable by this user"
 [ ! -e "${OUT_DIR}" ] || die "${OUT_DIR} already exists; remove it or set OUT_DIR"
 
+# qualify IMAGE: fully qualified reference. podman refuses ambiguous short
+# names without a TTY, and docker accepts the qualified form too.
+qualify() {
+    local ref=$1 first=${1%%/*}
+    if [[ "${ref}" == */* && ( "${first}" == *.* || "${first}" == *:* || "${first}" == localhost ) ]]; then
+        echo "${ref}"
+    elif [[ "${ref}" == */* ]]; then
+        echo "docker.io/${ref}"
+    else
+        echo "docker.io/library/${ref}"
+    fi
+}
+
 # role_default ROLE_DEFAULTS_FILE KEY: value of KEY in a defaults file
 role_default() {
     local v
@@ -79,13 +92,13 @@ log "apt signing key ${KEY_FPR}"
 
 # 3. apt repositories, wheels, Galaxy content (inside ubuntu:<version>) ----------
 log "fetching apt packages and wheels in ubuntu:${UBUNTU_VERSION}"
-docker run --rm \
+docker run --rm --security-opt label=disable \
     -e NVIDIA_DRIVER_BRANCH -e CUDA_PACKAGE -e DCGM_PACKAGE -e DOCKER_VERSION -e CONTAINERD_VERSION \
     -e TARGET_KERNELS -e KEY_FPR="${KEY_FPR}" -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
     -e ANSIBLE_VERSION -e ANSIBLE_LINT_VERSION -e JINJA2_VERSION -e JMESPATH_VERSION -e MARKUPSAFE_VERSION \
     -v "${SCRIPT_DIR}:/airgap:ro" -v "${OUT_DIR}/mirror:/out" -v "${OUT_DIR}/deepops:/deepops" \
     -v "${GNUPGHOME}:/gnupg" \
-    "ubuntu:${UBUNTU_VERSION}" bash /airgap/container-fetch.sh
+    "$(qualify "ubuntu:${UBUNTU_VERSION}")" bash /airgap/container-fetch.sh
 mv "${OUT_DIR}/mirror/wheels/${CODENAME}" "${OUT_DIR}/wheels/${CODENAME}"
 rmdir "${OUT_DIR}/mirror/wheels"
 
@@ -124,7 +137,7 @@ fi
 img() { role_default "${D}/${1}/defaults/main.yml" "${2}"; }
 DCGM_EXPORTER="nvcr.io/nvidia/k8s/dcgm-exporter:$(img nvidia-dcgm-exporter nvidia_dcgm_container_version)"
 SLURM_EXPORTER=$(img prometheus-slurm-exporter slurm_exporter_container)
-NGINX_IMAGE="${NGINX_IMAGE:-nginx:1.27-alpine}"
+NGINX_IMAGE="$(qualify "${NGINX_IMAGE:-nginx:1.27-alpine}")"
 # var|image  (var is the DeepOps variable that points at the image)
 IMAGES=(
     "standalone_container_registry_image|$(img standalone-container-registry standalone_container_registry_image)"
@@ -139,7 +152,9 @@ IMAGES=(
 log "building ${SLURM_EXPORTER}"
 X="${WORK}/slurm-exporter"
 mkdir -p "${X}"
-cp "${D}/prometheus-slurm-exporter/files/docker/Dockerfile" "${X}/"
+# Qualify base images in a copy of the Dockerfile (see qualify above).
+sed -E 's#^FROM golang:#FROM docker.io/library/golang:#; s#^ARG SLURM_EXPORTER_BASE_IMAGE=ubuntu:#ARG SLURM_EXPORTER_BASE_IMAGE=docker.io/library/ubuntu:#' \
+    "${D}/prometheus-slurm-exporter/files/docker/Dockerfile" > "${X}/Dockerfile"
 cp -r "${D}/prometheus-slurm-exporter/files/exporter" "${X}/exporter"
 docker build -q -t "${SLURM_EXPORTER}" "${X}" >/dev/null
 
@@ -155,8 +170,13 @@ IMAGE_VARS=""
 for entry in "${IMAGES[@]}"; do
     var=${entry%%|*}; ref=${entry#*|}
     tar="$(echo "${ref}" | tr '/:' '__').tar"
-    [ "${ref}" = "${SLURM_EXPORTER}" ] || { log "pulling ${ref}"; docker pull -q --platform linux/amd64 "${ref}" >/dev/null; }
-    docker save -o "${OUT_DIR}/images/${tar}" "${ref}"
+    if [ "${ref}" = "${SLURM_EXPORTER}" ]; then
+        docker save -o "${OUT_DIR}/images/${tar}" "${ref}"
+    else
+        log "pulling ${ref}"
+        docker pull -q --platform linux/amd64 "$(qualify "${ref}")" >/dev/null
+        docker save -o "${OUT_DIR}/images/${tar}" "$(qualify "${ref}")"
+    fi
     echo "${tar} ${ref} $(target_path "${ref}")" >> "${OUT_DIR}/images/images.txt"
     [ "${var}" = "-" ] || IMAGE_VARS+="${var}: \"{{ airgap_registry }}/$(target_path "${ref}")\""$'\n'
 done
