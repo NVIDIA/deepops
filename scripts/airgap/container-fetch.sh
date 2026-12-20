@@ -134,6 +134,9 @@ NVSDM_VERSION=$(awk -v v="${DRIVER_VERSION}-" 'index($3, v) == 1 {print $3; exit
 CUDA_PKGS+=(nvlsm "libnvsdm=${NVSDM_VERSION}")
 log "resolving CUDA packages (${CUDA_PKGS[*]})"
 resolve "${CUDA_PKGS[@]}" > "${WORK}/phase2.txt"
+# resolve prints names only, and uris downloads each name's candidate: put the
+# libnvsdm pin back, or the newest libnvsdm (another driver branch) is fetched.
+sed -i "s/^libnvsdm\$/libnvsdm=${NVSDM_VERSION}/" "${WORK}/phase2.txt"
 mapfile -t P2 < "${WORK}/phase2.txt"
 uris "${P2[@]}" > "${WORK}/uris2.txt"
 
@@ -166,6 +169,8 @@ cp -n "${APT_OUT}"/docker/pool/*.deb "${APT_OUT}/base/" 2>/dev/null || true
 require_files "${APT_OUT}/base" "${BASE_PKGS[@]}"
 require_files "${APT_OUT}/docker/pool" "${DOCKER_PKGS[@]}"
 require_files "${APT_OUT}/libnvidia-container/stable/deb/amd64" "${TOOLKIT_PKGS[@]}"
+compgen -G "${APT_OUT}/cuda/libnvsdm_${NVSDM_VERSION}_*.deb" >/dev/null \
+    || die "libnvsdm ${NVSDM_VERSION} (matching driver ${DRIVER_VERSION}) was not downloaded"
 for p in "${CUDA_PKGS[@]}"; do
     p="${p%%=*}"
     compgen -G "${APT_OUT}/cuda/${p}_*.deb" >/dev/null || compgen -G "${APT_OUT}/base/${p}_*.deb" >/dev/null \
