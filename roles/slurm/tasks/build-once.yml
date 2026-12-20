@@ -41,18 +41,51 @@
     state: absent
   when: not slurm_is_build_host and slurm_install_from_build_host
 
+- name: record the top-level directory symlinks before unpacking
+  stat:
+    path: "{{ item }}"
+  loop: "{{ slurm_build_symlink_guard }}"
+  register: slurm_build_links_before
+  when: not slurm_is_build_host and slurm_install_from_build_host
+
 - name: install the build host's hwloc, PMIx and Slurm
   unarchive:
     src: "{{ slurm_build_fetch_dir }}/{{ slurm_build_archive | basename }}"
     dest: /
     extra_opts:
       - --no-overwrite-dir
+      # Follow existing directory symlinks (/lib -> usr/lib on merged-/usr
+      # systems). Without this, tar replaces /lib with a real directory that
+      # only holds the PAM modules, and the node fails to boot.
+      - --keep-directory-symlink
   register: slurm_build_unpacked
   when: not slurm_is_build_host and slurm_install_from_build_host
   notify:
     - restart slurmd
     - restart slurmdbd
     - restart slurmctld
+
+- name: record the top-level directory symlinks after unpacking
+  stat:
+    path: "{{ item }}"
+  loop: "{{ slurm_build_symlink_guard }}"
+  register: slurm_build_links_after
+  when: not slurm_is_build_host and slurm_install_from_build_host
+
+- name: check that unpacking kept the directory symlinks
+  assert:
+    that:
+      - item.1.stat.islnk | default(false)
+    fail_msg: >-
+      {{ item.0.item }} was a symlink before unpacking and is not any more.
+      The node will not boot until it is restored.
+    quiet: true
+  loop: "{{ slurm_build_links_before.results | zip(slurm_build_links_after.results) | list }}"
+  loop_control:
+    label: "{{ item.0.item }}"
+  when:
+    - not slurm_is_build_host and slurm_install_from_build_host
+    - item.0.stat.islnk | default(false)
 
 - name: update ld cache after unpacking
   command: ldconfig
