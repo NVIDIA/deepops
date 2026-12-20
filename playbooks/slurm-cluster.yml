@@ -53,6 +53,12 @@
      cuda_playbook_install_driver: "{{ slurm_cluster_install_nvidia_driver }}"
   when: slurm_cluster_install_cuda|default(true)
 
+- name: Install NVIDIA Fabric Manager on NVSwitch systems
+  import_playbook: nvidia-software/nvidia-fabric-manager.yml
+  vars:
+    hostlist: slurm-node
+  when: nvidia_fabric_manager_install | default(false)
+
 - name: Install software
   import_playbook: generic/software.yml
 

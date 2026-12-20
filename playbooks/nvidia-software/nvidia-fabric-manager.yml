@@ -1,0 +1,18 @@
+---
+# Fabric Manager for NVSwitch systems (HGX/DGX H100, H200, B200, B300).
+# Runs after the driver and the CUDA repository are in place.
+- hosts: "{{ hostlist | default('all') }}"
+  become: true
+  tags:
+  - nvidia
+  - nvidia_fabric_manager
+  tasks:
+    - name: install custom facts
+      include_role:
+        name: facts
+
+    - name: install Fabric Manager
+      include_role:
+        name: nvidia_fabric_manager
+      when: ansible_local['gpus']['count']
+  environment: "{{proxy_env if proxy_env is defined else{}}}"

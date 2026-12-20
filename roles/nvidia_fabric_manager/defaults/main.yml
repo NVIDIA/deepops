@@ -1,0 +1,19 @@
+---
+# Fabric Manager for NVSwitch systems (HGX/DGX H100, H200, B200, B300). It must
+# run on these systems, or CUDA cannot use the GPUs. Not needed elsewhere.
+nvidia_fabric_manager_install: false
+
+# NVLink 5 systems (B200, B300) also need the NVLink subnet manager (nvlsm) and
+# libnvsdm from the CUDA repository, and the open GPU kernel modules
+# (nvidia_driver_ubuntu_use_open_kernel_modules: true).
+nvidia_fabric_manager_nvlink5: false
+
+# Must be the branch of the installed driver; the packages pin the exact version.
+nvidia_fabric_manager_branch: "{{ nvidia_driver_ubuntu_branch | default(nvidia_driver_branch | default('580')) }}"
+nvidia_fabric_manager_packages:
+  - "nvidia-fabricmanager-{{ nvidia_fabric_manager_branch }}"
+  - "libnvidia-nscq-{{ nvidia_fabric_manager_branch }}"
+
+# How long to wait for the fabric to finish training after Fabric Manager starts.
+nvidia_fabric_manager_wait_retries: 30
+nvidia_fabric_manager_wait_delay: 10
