@@ -76,6 +76,16 @@ bash-completion
 pigz
 bsdmainutils
 apparmor
+# Depends of the enroot debs, which come from GitHub rather than apt.
+# bundle.sh checks this list against the downloaded debs.
+curl
+gawk
+jq
+parallel
+passwd
+squashfs-tools
+zstd
+libcap2-bin
 
 # docker modules used by the registry and monitoring roles
 python3-docker

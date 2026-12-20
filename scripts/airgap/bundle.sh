@@ -135,6 +135,24 @@ fetch "https://github.com/NVIDIA/pyxis/archive/v${PYXIS_VERSION}.tar.gz" "pyxis-
 fetch "https://github.com/NVIDIA/enroot/releases/download/v${ENROOT_VERSION}/enroot_${ENROOT_VERSION}-${ENROOT_RELEASE}_amd64.deb" "enroot_${ENROOT_VERSION}-${ENROOT_RELEASE}_amd64.deb"
 fetch "https://github.com/NVIDIA/enroot/releases/download/v${ENROOT_VERSION}/enroot+caps_${ENROOT_VERSION}-${ENROOT_RELEASE}_amd64.deb" "enroot+caps_${ENROOT_VERSION}-${ENROOT_RELEASE}_amd64.deb"
 fetch "https://raw.githubusercontent.com/NVIDIA/nvidia-docker/master/nvidia-docker" "nvidia-docker"
+
+# The enroot debs come from GitHub, not apt, so their dependencies must already
+# be in the base repository (scripts/airgap/packages.txt). Otherwise the
+# nvidia.enroot role fails on the nodes with "Dependency is not satisfiable".
+log "checking enroot dependencies against the base repository"
+docker run --rm --security-opt label=disable \
+    -v "${F}:/files:ro" -v "${OUT_DIR}/mirror/apt/${CODENAME}/base:/base:ro" \
+    "$(qualify "ubuntu:${UBUNTU_VERSION}")" bash -c '
+        missing=""
+        for deb in /files/enroot*.deb; do
+            # first alternative of each dependency, without version constraints
+            for dep in $(dpkg-deb -f "$deb" Depends | tr "," "\n" | sed -E "s/\|.*//; s/\(.*\)//; s/ //g"); do
+                [ "$dep" = enroot ] && continue
+                grep -qx "Package: $dep" /base/Packages || missing="$missing $dep"
+            done
+        done
+        [ -z "$missing" ] || { echo "enroot needs packages that are not in the bundle:$missing (add them to scripts/airgap/packages.txt)" >&2; exit 1; }' \
+    || die "enroot dependencies missing from the base repository"
 HPCSDK_LINE="slurm_install_hpcsdk: false"
 if [ "${WITH_HPCSDK}" = "1" ]; then
     H="${D}/nvidia_hpc_sdk/defaults/main.yml"
