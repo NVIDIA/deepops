@@ -1,0 +1,59 @@
+---
+# slurm_build_once: the build host packs what it built (staged with DESTDIR)
+# into one archive; the other hosts unpack it instead of compiling.
+
+- name: make the staging directories
+  file:
+    path: "{{ slurm_build_stage_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [hwloc, pmix, slurm]
+  when: slurm_is_build_host
+
+- name: check for the build archive
+  stat:
+    path: "{{ slurm_build_archive }}"
+  register: slurm_build_archive_stat
+  when: slurm_is_build_host
+
+- name: pack the build for the other hosts
+  shell: >-
+    tar -czf {{ slurm_build_archive }}.tmp
+    -C {{ slurm_build_stage_dir }}/hwloc .
+    -C {{ slurm_build_stage_dir }}/pmix .
+    -C {{ slurm_build_stage_dir }}/slurm .
+    && mv {{ slurm_build_archive }}.tmp {{ slurm_build_archive }}
+  when:
+    - slurm_is_build_host
+    - hwloc_build | default(false) or pmix_build | default(false) or slurm_build or not slurm_build_archive_stat.stat.exists
+
+- name: fetch the build archive to the controller
+  fetch:
+    src: "{{ slurm_build_archive }}"
+    dest: "{{ slurm_build_fetch_dir }}/"
+    flat: yes
+  when: slurm_is_build_host
+
+# Same as the build path does before "make install": drop plugins of the old version.
+- name: remove old slurm plugin dir before unpacking
+  file:
+    path: "{{ slurm_install_prefix }}/lib/slurm"
+    state: absent
+  when: not slurm_is_build_host and slurm_install_from_build_host
+
+- name: install the build host's hwloc, PMIx and Slurm
+  unarchive:
+    src: "{{ slurm_build_fetch_dir }}/{{ slurm_build_archive | basename }}"
+    dest: /
+    extra_opts:
+      - --no-overwrite-dir
+  register: slurm_build_unpacked
+  when: not slurm_is_build_host and slurm_install_from_build_host
+  notify:
+    - restart slurmd
+    - restart slurmdbd
+    - restart slurmctld
+
+- name: update ld cache after unpacking
+  command: ldconfig
+  when: slurm_build_unpacked is changed # noqa no-handler

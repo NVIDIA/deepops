@@ -19,6 +19,15 @@ slurm_cuda_prefix: /usr/local/cuda
 slurm_configure:  './configure --prefix={{ slurm_install_prefix }} --disable-dependency-tracking --disable-debug --disable-x11 --enable-really-no-cray --enable-salloc-kill-cmd --with-hdf5=no --sysconfdir={{ slurm_config_dir }} --enable-pam --with-pam_dir={{ slurm_pam_lib_dir }} --with-shared-libslurm --without-rpath --with-pmix={{ pmix_install_prefix }} --with-hwloc={{ hwloc_install_prefix }}'
 slurm_configure_nvml:  './configure --prefix={{ slurm_install_prefix }} --disable-dependency-tracking --disable-debug --disable-x11 --enable-really-no-cray --enable-salloc-kill-cmd --with-hdf5=no --sysconfdir={{ slurm_config_dir }} --enable-pam --with-pam_dir={{ slurm_pam_lib_dir }} --with-shared-libslurm --without-rpath --with-pmix={{ pmix_install_prefix }} --with-hwloc={{ hwloc_install_prefix }} --with-nvml={{ slurm_cuda_prefix }}'
 slurm_force_rebuild: no
+# Build hwloc, PMIx and Slurm on one host only and copy the result to the other
+# hosts of the play, instead of compiling on every node. All hosts must run the
+# same OS release and architecture as the build host.
+slurm_build_once: no
+slurm_build_host: "{{ ansible_play_hosts_all | first }}"
+slurm_build_stage_dir: "{{ deepops_dir }}/build/stage"
+slurm_build_archive: "{{ deepops_dir }}/build/slurm-{{ slurm_version }}-hwloc-{{ hwloc_version }}-pmix-{{ pmix_version }}.tar.gz"
+# Directory on the Ansible controller that holds the archive while it is copied.
+slurm_build_fetch_dir: /tmp/deepops-slurm-build
 # Build Slurm with Lua support, which Lua plugins such as job_submit/lua and
 # cli_filter/lua need. When enabled, the role installs the distro Lua
 # development package (slurm_lua_deps in vars/) and passes --with-lua to

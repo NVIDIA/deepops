@@ -6,6 +6,27 @@
 - name: Setup role
   include_tasks: setup-role.yml
 
+- name: decide which host builds
+  set_fact:
+    slurm_is_build_host: "{{ (not slurm_build_once) or inventory_hostname == slurm_build_host }}"
+    slurm_install_from_build_host: false
+
+- name: check that the build host can build the NVML GPU plugin
+  stat:
+    path: "{{ slurm_cuda_prefix }}/include/nvml.h"
+  register: slurm_build_nvml_header
+  when: slurm_build_once and slurm_is_build_host and slurm_autodetect_nvml
+
+- name: fail when the build host has no NVML header
+  fail:
+    msg: >-
+      slurm_build_once is set and {{ inventory_hostname }} builds for every node, but it has no
+      {{ slurm_cuda_prefix }}/include/nvml.h, so the GPU plugin would be missing on all nodes.
+      Install CUDA on it or set slurm_build_host to a host that has CUDA.
+  when:
+    - slurm_build_once and slurm_is_build_host and slurm_autodetect_nvml
+    - not slurm_build_nvml_header.stat.exists
+
 - name: configure alternative library path
   template:
     src: etc/ld.so.conf.d/slurm.conf.j2
@@ -59,6 +80,23 @@
   set_fact:
     slurm_downgrade: yes
   when: slurmd_reported_version.stdout and slurmd_reported_version.stdout is version(slurm_version, '>')
+
+- name: check the staged slurm build
+  stat:
+    path: "{{ slurm_build_stage_dir }}/slurm{{ slurm_install_prefix }}/sbin/slurmd"
+  register: slurm_staged
+  when: slurm_build_once and slurm_is_build_host
+
+- name: build slurm again to stage it for the other hosts
+  set_fact:
+    slurm_build: yes
+  when: slurm_build_once and slurm_is_build_host and not slurm_staged.stat.exists
+
+- name: leave the slurm build to the build host
+  set_fact:
+    slurm_install_from_build_host: "{{ slurm_install_from_build_host or slurm_build }}"
+    slurm_build: no
+  when: not slurm_is_build_host
 
 - name: going to rebuild slurm?
   debug:
@@ -239,6 +277,20 @@
     - restart slurmd
     - restart slurmdbd
     - restart slurmctld
+
+- name: install slurm into the staging directory for the other hosts
+  shell: |
+    rm -rf {{ slurm_build_stage_dir }}/slurm
+    make install DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
+    make install-contrib DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
+    make -C contribs/pam_slurm_adopt install DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
+  args:
+    chdir: "{{ slurm_build_dir }}"
+  when: slurm_build and slurm_build_once
+
+- name: copy the build to the other hosts
+  include_tasks: build-once.yml
+  when: slurm_build_once
 
 - name: fix library dir permissions
   file:
