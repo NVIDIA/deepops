@@ -83,7 +83,9 @@
 
 - name: check the staged slurm build
   stat:
-    path: "{{ slurm_build_stage_dir }}/slurm{{ slurm_install_prefix }}/sbin/slurmd"
+    # The units are copied last, so a stage made before they were shipped is
+    # rebuilt.
+    path: "{{ slurm_build_stage_dir }}/slurm{{ slurm_build_dir }}/etc/slurmd.service"
   register: slurm_staged
   when: slurm_build_once and slurm_is_build_host
 
@@ -92,9 +94,18 @@
     slurm_build: yes
   when: slurm_build_once and slurm_is_build_host and not slurm_staged.stat.exists
 
+# service-files.yml copies the systemd units from the build tree on every run.
+# A host that already has the right Slurm version but never received that
+# tree (for example after an earlier run that failed) still needs the archive.
+- name: check for the build tree from the build host
+  stat:
+    path: "{{ slurm_build_dir }}/etc/slurmd.service"
+  register: slurm_build_tree_here
+  when: not slurm_is_build_host
+
 - name: leave the slurm build to the build host
   set_fact:
-    slurm_install_from_build_host: "{{ slurm_install_from_build_host or slurm_build }}"
+    slurm_install_from_build_host: "{{ slurm_install_from_build_host or slurm_build or not slurm_build_tree_here.stat.exists }}"
     slurm_build: no
   when: not slurm_is_build_host
 
@@ -284,6 +295,10 @@
     make install DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
     make install-contrib DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
     make -C contribs/pam_slurm_adopt install DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
+    # service-files.yml copies the systemd units from the build tree, which
+    # the other hosts do not have. Ship them at the same path.
+    mkdir -p {{ slurm_build_stage_dir }}/slurm{{ slurm_build_dir }}/etc
+    cp etc/*.service {{ slurm_build_stage_dir }}/slurm{{ slurm_build_dir }}/etc/
   args:
     chdir: "{{ slurm_build_dir }}"
   when: slurm_build and slurm_build_once

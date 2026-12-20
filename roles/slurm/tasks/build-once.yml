@@ -87,6 +87,13 @@
     - not slurm_is_build_host and slurm_install_from_build_host
     - item.0.stat.islnk | default(false)
 
+- name: check that the build archive carried the systemd units
+  stat:
+    path: "{{ slurm_build_dir }}/etc/slurmd.service"
+  register: slurm_build_unit
+  failed_when: not slurm_build_unit.stat.exists
+  when: not slurm_is_build_host and slurm_install_from_build_host
+
 - name: update ld cache after unpacking
   command: ldconfig
   when: slurm_build_unpacked is changed # noqa no-handler
