@@ -38,11 +38,22 @@ echo "deb [signed-by=/etc/apt/keyrings/nvidia-container-toolkit.gpg] https://nvi
     > /etc/apt/sources.list.d/nvidia-container-toolkit.list
 curl -fsSL -o "${WORK}/cuda-keyring.deb" "https://developer.download.nvidia.com/compute/cuda/repos/${CUDA_DIR}/cuda-keyring_1.1-1_all.deb"
 
-# resolve PKG...: print the dependency closure (package names) of PKG...
+# resolve PKG...: print the packages APT would install for PKG... on a system
+# with nothing installed. Simulating against an empty dpkg status makes APT pick
+# one provider for each virtual or alternative dependency, as it does on the
+# nodes. "apt-cache depends --recurse" follows every provider instead and pulls
+# in dozens of unrelated kernels (linux-image-*-aws, -azure, -gcp, ...).
 resolve() {
-    apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
-        --no-breaks --no-replaces --no-enhances "$@" \
-        | grep -E '^[a-zA-Z0-9]' | sort -u
+    local status
+    status=$(mktemp)
+    if ! apt-get install -s -q --no-install-recommends -o Dir::State::status="${status}" "$@" \
+            > "${WORK}/resolve.log" 2>&1; then
+        rm -f "${status}"
+        tail -n 20 "${WORK}/resolve.log" >&2
+        die "APT cannot resolve the requested packages together (see above)"
+    fi
+    rm -f "${status}"
+    awk '/^Inst /{print $2}' "${WORK}/resolve.log" | sort -u
 }
 
 # uris NAME[=VERSION]...: print "URL FILENAME" for each package candidate.
