@@ -15,6 +15,23 @@
     pmix_build: no
   when: pmix_info_version.stdout == pmix_ver_alt and not pmix_force_rebuild
 
+- name: check the staged pmix build
+  stat:
+    path: "{{ slurm_build_stage_dir }}/pmix{{ pmix_install_prefix }}/include/pmix_version.h"
+  register: pmix_staged
+  when: slurm_build_once and slurm_is_build_host
+
+- name: build pmix again to stage it for the other hosts
+  set_fact:
+    pmix_build: yes
+  when: slurm_build_once and slurm_is_build_host and not pmix_staged.stat.exists
+
+- name: leave the pmix build to the build host
+  set_fact:
+    slurm_install_from_build_host: "{{ slurm_install_from_build_host or pmix_build }}"
+    pmix_build: no
+  when: not slurm_is_build_host
+
 - name: install pmix build dependencies
   apt:
     name: "{{ item }}"
@@ -119,3 +136,9 @@
   args:
     chdir: "{{ pmix_build_dir }}"
   when: pmix_build
+
+- name: install pmix into the staging directory for the other hosts
+  shell: "rm -rf {{ slurm_build_stage_dir }}/pmix && make install DESTDIR={{ slurm_build_stage_dir }}/pmix >> build.log 2>&1"
+  args:
+    chdir: "{{ pmix_build_dir }}"
+  when: pmix_build and slurm_build_once
