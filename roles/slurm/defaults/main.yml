@@ -28,6 +28,8 @@ slurm_build_stage_dir: "{{ deepops_dir }}/build/stage"
 slurm_build_archive: "{{ deepops_dir }}/build/slurm-{{ slurm_version }}-hwloc-{{ hwloc_version }}-pmix-{{ pmix_version }}.tar.gz"
 # Directory on the Ansible controller that holds the archive while it is copied.
 slurm_build_fetch_dir: /tmp/deepops-slurm-build
+# Top-level paths that must stay symlinks after the build archive is unpacked.
+slurm_build_symlink_guard: [/bin, /sbin, /lib, /lib32, /lib64, /libx32]
 # Build Slurm with Lua support, which Lua plugins such as job_submit/lua and
 # cli_filter/lua need. When enabled, the role installs the distro Lua
 # development package (slurm_lua_deps in vars/) and passes --with-lua to
