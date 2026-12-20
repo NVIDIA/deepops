@@ -93,6 +93,12 @@ DOCKER_PIN="5:${DOCKER_VERSION}-1~ubuntu.${VERSION_ID}~${CODENAME}"
 DOCKER_PKGS=("docker-ce=${DOCKER_PIN}" "docker-ce-cli=${DOCKER_PIN}" "containerd.io=${CONTAINERD_VERSION}")
 TOOLKIT_PKGS=(nvidia-container-toolkit nvidia-container-runtime)
 CUDA_PKGS=("${CUDA_PACKAGE}" "${DCGM_PACKAGE}")
+# Open kernel module driver (nvidia_driver_ubuntu_use_open_kernel_modules) and
+# Fabric Manager for NVSwitch systems. The open packages conflict with the
+# proprietary ones in packages.txt, so they are resolved on their own.
+D_PKG="${NVIDIA_DRIVER_BRANCH}-server"
+OPEN_PKGS=("nvidia-headless-${D_PKG}-open" "nvidia-headless-no-dkms-${D_PKG}-open" "nvidia-kernel-source-${D_PKG}-open"
+    "nvidia-utils-${D_PKG}" "nvidia-fabricmanager-${NVIDIA_DRIVER_BRANCH}" "libnvidia-nscq-${NVIDIA_DRIVER_BRANCH}")
 
 # Phase 1: everything except CUDA. Online, the driver is installed before the
 # CUDA repository exists, so its dependencies must come from Ubuntu.
@@ -109,13 +115,23 @@ mapfile -t BASE_PKGS < <(real_names "${BASE_PKGS[@]}")
         | grep -vxE 'docker-ce|docker-ce-cli|containerd.io'
     printf '%s\n' "${DOCKER_PKGS[@]}"
 } > "${WORK}/phase1.txt"
+log "resolving open kernel module driver and Fabric Manager packages"
+resolve "${OPEN_PKGS[@]}" >> "${WORK}/phase1.txt"
+sort -u -o "${WORK}/phase1.txt" "${WORK}/phase1.txt"
 mapfile -t P1 < "${WORK}/phase1.txt"
 # Take the download URLs now, before the CUDA repository can win candidates.
 uris "${P1[@]}" > "${WORK}/uris1.txt"
 
 # Phase 2: CUDA toolkit and DCGM with the CUDA repository enabled.
+# The driver version comes from Ubuntu; libnvsdm (NVLink 5) must match it exactly.
+DRIVER_VERSION=$(apt-cache policy "nvidia-headless-no-dkms-${D_PKG}" | awk '/Candidate:/{print $2}' | sed 's/-.*//')
+[ -n "${DRIVER_VERSION}" ] || die "cannot tell the version of nvidia-headless-no-dkms-${D_PKG}"
 dpkg -i "${WORK}/cuda-keyring.deb" >/dev/null
 apt-get update -q
+nvsdm_versions=$(apt-cache madison libnvsdm)
+NVSDM_VERSION=$(awk -v v="${DRIVER_VERSION}-" 'index($3, v) == 1 {print $3; exit}' <<<"${nvsdm_versions}")
+[ -n "${NVSDM_VERSION}" ] || die "no libnvsdm ${DRIVER_VERSION} in the CUDA repository (driver ${DRIVER_VERSION})"
+CUDA_PKGS+=(nvlsm "libnvsdm=${NVSDM_VERSION}")
 log "resolving CUDA packages (${CUDA_PKGS[*]})"
 resolve "${CUDA_PKGS[@]}" > "${WORK}/phase2.txt"
 mapfile -t P2 < "${WORK}/phase2.txt"
@@ -151,6 +167,7 @@ require_files "${APT_OUT}/base" "${BASE_PKGS[@]}"
 require_files "${APT_OUT}/docker/pool" "${DOCKER_PKGS[@]}"
 require_files "${APT_OUT}/libnvidia-container/stable/deb/amd64" "${TOOLKIT_PKGS[@]}"
 for p in "${CUDA_PKGS[@]}"; do
+    p="${p%%=*}"
     compgen -G "${APT_OUT}/cuda/${p}_*.deb" >/dev/null || compgen -G "${APT_OUT}/base/${p}_*.deb" >/dev/null \
         || die "not downloaded: ${p}"
 done

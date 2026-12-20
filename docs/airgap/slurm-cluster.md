@@ -20,7 +20,8 @@ registry, and DeepOps is pointed at it with a single extra-vars file.
 |---|---|---|
 | Ubuntu packages and their dependencies (`scripts/airgap/packages.txt`, NVIDIA driver, kernel headers and tools for `TARGET_KERNELS`) | every host | `apt/<codename>/base` (flat repository) |
 | Docker CE and containerd.io at the versions kubespray pins | `container/docker.yml` | `apt/<codename>/docker` |
-| CUDA toolkit and DCGM | `nvidia_cuda`, `nvidia_dcgm` | `apt/<codename>/cuda` |
+| Open kernel module driver, Fabric Manager and NVSwitch library for NVSwitch systems | `nvidia.nvidia_driver`, `nvidia_fabric_manager` | `apt/<codename>/base` |
+| CUDA toolkit and DCGM, NVLink subnet manager (`nvlsm`, `libnvsdm` matching the driver) | `nvidia_cuda`, `nvidia_dcgm`, `nvidia_fabric_manager` | `apt/<codename>/cuda` |
 | NVIDIA Container Toolkit | `nvidia_container_toolkit`, `nvidia.nvidia_docker` | `apt/<codename>/libnvidia-container` |
 | Slurm, hwloc, PMIx, NHC, Pyxis sources, enroot debs, nvidia-docker wrapper (optionally the HPC SDK) | slurm, nhc, pyxis, enroot roles | `files/` |
 | registry, Prometheus, Grafana, Alertmanager, node exporter, DCGM exporter, Slurm exporter (prebuilt), nginx | registry and monitoring roles | registry on port 5001 |
@@ -155,6 +156,23 @@ ansible-playbook -e @config/airgap.yml playbooks/slurm-cluster.yml
 Extra-vars take precedence over `config/group_vars`, so versions and URLs in
 `airgap.yml` win. To change a version (for example Slurm), rebuild the bundle
 rather than editing `airgap.yml`: the mirror only holds what the bundle fetched.
+
+### NVSwitch systems (HGX and DGX H100, H200, B200, B300)
+
+CUDA cannot use the GPUs of an NVSwitch system until Fabric Manager runs.
+Turn it on in `config/group_vars/all.yml` before deploying:
+
+```yaml
+nvidia_fabric_manager_install: true
+# B200 and B300 (NVLink 5) only:
+nvidia_fabric_manager_nvlink5: true
+nvidia_driver_ubuntu_use_open_kernel_modules: true
+```
+
+Blackwell GPUs work only with the open kernel modules. `slurm-cluster.yml`
+then installs Fabric Manager on `slurm-node` after the driver and waits until
+`nvidia-smi -q` reports the fabric as `Completed` / `Success`. The bundle always
+contains these packages, so no rebuild is needed.
 
 ## Limitations
 
