@@ -1,0 +1,62 @@
+---
+- name: fail on unsupported distributions
+  fail:
+    msg: "nvidia_fabric_manager supports Ubuntu only"
+  when: ansible_distribution != 'Ubuntu'
+
+- name: fail when NVLink 5 systems use the proprietary kernel modules
+  fail:
+    msg: >-
+      B200 and B300 (NVLink 5) only work with the open GPU kernel modules.
+      Set nvidia_driver_ubuntu_use_open_kernel_modules: true and reinstall the driver.
+  when:
+    - nvidia_fabric_manager_nvlink5 | bool
+    - not (nvidia_driver_ubuntu_use_open_kernel_modules | default(false) | bool)
+
+- name: read the installed driver version
+  shell: "cat /sys/module/nvidia/version 2>/dev/null || modinfo -F version nvidia"
+  register: nvidia_fabric_manager_driver_version
+  changed_when: false
+
+# nvidia-fabricmanager-<branch> depends on the exact driver version, so apt
+# refuses a Fabric Manager that does not match the installed driver.
+- name: install Fabric Manager
+  apt:
+    name: "{{ nvidia_fabric_manager_packages }}"
+    state: present
+    update_cache: yes
+
+# libnvsdm has to match the driver version too; nvlsm is versioned on its own.
+- name: install the NVLink subnet manager for NVLink 5
+  apt:
+    name:
+      - nvlsm
+      - "libnvsdm={{ nvidia_fabric_manager_driver_version.stdout | trim }}*"
+    state: present
+  when: nvidia_fabric_manager_nvlink5 | bool
+
+- name: start Fabric Manager
+  systemd:
+    name: nvidia-fabricmanager.service
+    state: started
+    enabled: yes
+
+# "nvidia-smi -q" reports "Fabric / State: Completed, Status: Success" once the
+# NVSwitch fabric is trained; CUDA jobs fail before that.
+- name: wait for the NVSwitch fabric
+  shell: "nvidia-smi -q | grep -A 2 -E '^ +Fabric$' | grep -E 'State|Status'"
+  register: nvidia_fabric_manager_state
+  until: >-
+    nvidia_fabric_manager_state.rc == 0
+    and 'In Progress' not in nvidia_fabric_manager_state.stdout
+    and 'Not Started' not in nvidia_fabric_manager_state.stdout
+  retries: "{{ nvidia_fabric_manager_wait_retries }}"
+  delay: "{{ nvidia_fabric_manager_wait_delay }}"
+  changed_when: false
+
+- name: fail when the fabric did not come up
+  fail:
+    msg: "NVSwitch fabric is not ready: {{ nvidia_fabric_manager_state.stdout_lines | join(', ') }}"
+  when: >-
+    'Completed' not in nvidia_fabric_manager_state.stdout
+    or 'Success' not in nvidia_fabric_manager_state.stdout
