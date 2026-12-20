@@ -210,6 +210,12 @@ airgap_key_url: "{{ airgap_mirror_url }}/apt/deepops-airgap.asc"
 # NTP: the default pool servers are unreachable. Point chrony at a site server.
 # chrony_config_server: ["ntp.example.internal"]
 
+# Node names: DeepOps writes each node's name into /etc/hosts against the
+# address of its default-route interface. Nodes without a default route get no
+# such entry and the play fails later at the NFS mount. If your nodes have no
+# default route, name the interface that carries cluster traffic.
+# hosts_network_interface: "eth0"
+
 # Versions pinned to what the bundle contains.
 slurm_version: "${SLURM_VERSION}"
 hwloc_version: "${HWLOC_VERSION}"

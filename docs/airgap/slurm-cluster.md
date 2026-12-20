@@ -131,6 +131,10 @@ Ubuntu release.
    ```
 
    Also set `chrony_config_server` in `config/airgap.yml` to a site NTP server.
+   If the nodes have no default route, set `hosts_network_interface` to the
+   interface that carries cluster traffic (for example `hosts_network_interface: "eth1"`).
+   DeepOps writes node names into `/etc/hosts` against the default-route
+   interface, so without it the names do not resolve and the NFS mount fails.
    Then edit `config/inventory` as for an online install.
 
 ## 4. Point the nodes at the mirror (site)
@@ -140,9 +144,12 @@ ansible-playbook -e @config/airgap.yml playbooks/airgap/apt-mirror-client.yml
 ```
 
 Each host gets `/etc/apt/sources.list.d/deepops-airgap.list` and its other apt
-sources are renamed with `.airgap-disabled`. The play fails with
-`Pass the bundle's airgap.yml ...` if `airgap_mirror_host` is still
-`CHANGE_ME`.
+sources are renamed with `.airgap-disabled`. The play stops early when:
+
+| Message | Cause and fix |
+|---|---|
+| `Pass the bundle's airgap.yml ...` | `airgap_mirror_host` is still `CHANGE_ME`. |
+| `<host> has no default route. Set hosts_network_interface ...` | The node has no default route, so DeepOps cannot tell which address its name belongs to. Set `hosts_network_interface` in `config/airgap.yml` (step 3). |
 
 ## 5. Deploy
 
