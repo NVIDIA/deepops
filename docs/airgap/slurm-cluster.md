@@ -133,6 +133,22 @@ Ubuntu release.
    Also set `chrony_config_server` in `config/airgap.yml` to a site NTP server.
    Then edit `config/inventory` as for an online install.
 
+4. Authorize the controller's own SSH key in the Ansible user's home on the
+   first `slurm-master` host. With the default `nfs_exports` and `nfs_mounts`
+   in `config/group_vars/slurm-cluster.yml`, `slurm-cluster.yml` mounts that
+   host's `/home` on every node, so from then on every node reads the Ansible
+   user's `~/.ssh/authorized_keys` from there. If the controller's key is not in
+   that file, the play stops partway with `Permission denied (publickey)` once
+   the SSH connections opened before the mount expire. If the controller is the
+   first `slurm-master` host:
+
+   ```bash
+   cat ~/.ssh/id_*.pub >> ~/.ssh/authorized_keys
+   ```
+
+   Otherwise append the controller's public key to that file on the
+   `slurm-master` host.
+
 ## 4. Point the nodes at the mirror (site)
 
 ```bash
