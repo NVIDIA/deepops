@@ -2,3 +2,7 @@
 nhc_build_deps:
 - gcc
 - make
+
+# OpenSSH rewrites its process title, so sshd carries argv[0] "sshd:" here as
+# on Ubuntu (see ubuntu.yml).
+nhc_ssh_daemon: "sshd:"
