@@ -52,6 +52,7 @@
     host: localhost
     priv: "*.*:USAGE/slurm_acct_db.*:ALL"
     state: present
+    login_unix_socket: "{{ '/var/lib/mysql/mysql.sock' if ansible_os_family == 'RedHat' else omit }}"
 
 - name: create slurm directories
   file:
