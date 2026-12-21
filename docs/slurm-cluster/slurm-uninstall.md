@@ -29,7 +29,7 @@ on every host in the inventory, compute nodes first:
 ansible-playbook playbooks/slurm-cluster/slurm-remove.yml -e slurm_remove_confirm=true
 ```
 
-It leaves the NVIDIA driver, CUDA, Enroot/Pyxis, MariaDB and the monitoring
+By default it leaves the NVIDIA driver, CUDA, Enroot/Pyxis, MariaDB and the monitoring
 stack in place, and it keeps the accounting database and the shared state on
 `/sw`. It does not yet revert the kernel command line, the logind setting or
 the SSH unit's DeviceAllow drop-in; undo those by hand as described below.
@@ -39,6 +39,7 @@ These variables change what it removes:
 |---|---|---|
 | `slurm_remove_confirm` | `false` | Must be `true`, or the playbook stops before changing anything |
 | `slurm_remove_munge` | `true` | Stop munge, remove the package and `/etc/munge` |
+| `slurm_remove_driver` | `false` | Also remove the NVIDIA driver packages with `nvidia.nvidia_driver`, on hosts that have `nvidia-smi` and are not DGX OS. CUDA, DCGM, Fabric Manager and the container toolkit stay, and services that need the driver, such as dcgm-exporter, fail until a driver is installed again. Reboot afterwards |
 
 Hosts installed with `slurm_build_once` have no build tree to run
 `make uninstall` from. The playbook removes their Slurm files using the list
