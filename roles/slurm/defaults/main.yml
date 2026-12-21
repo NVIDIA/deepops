@@ -139,3 +139,4 @@ slurm_remove_confirm: false
 # munge is only used by Slurm in a DeepOps cluster. Keep it if something else
 # on the hosts authenticates with it.
 slurm_remove_munge: true
+slurm_remove_ssh_unit: "{{ 'sshd.service' if ansible_os_family == 'RedHat' else 'ssh.service' }}"

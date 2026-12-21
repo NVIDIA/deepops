@@ -55,6 +55,27 @@
     regexp: '^# (.*pam_systemd\.so.*) # ANSIBLE MANAGED \(ansible-role-slurm\)$'
     replace: '\1'
 
+- name: read the DeviceAllow drop-in of the SSH unit
+  slurp:
+    path: "/etc/systemd/system.control/{{ slurm_remove_ssh_unit }}.d/50-DeviceAllow.conf"
+  register: slurm_remove_deviceallow
+  failed_when: false
+
+# login-compute-setup.yml writes this file with systemctl set-property. Remove
+# it only when it holds nothing but that setting.
+- name: remove the DeviceAllow drop-in that hides the GPUs from SSH logins
+  file:
+    path: "/etc/systemd/system.control/{{ slurm_remove_ssh_unit }}.d/50-DeviceAllow.conf"
+    state: absent
+  when:
+    - slurm_remove_deviceallow.content is defined
+    - >-
+      (slurm_remove_deviceallow.content | b64decode).splitlines()
+      | map('trim') | reject('equalto', '') | reject('match', '^#')
+      | reject('in', ['[Service]', 'DeviceAllow=', 'DeviceAllow=/dev/nvidiactl', 'DeviceAllow=/dev/nvidiactl rwm'])
+      | list | length == 0
+  notify: slurm remove restart ssh
+
 - name: look for the file list from the build archive
   stat:
     path: "{{ slurm_remove_file_list }}"
@@ -182,6 +203,25 @@
     state: absent
   when: slurm_remove_munge | bool
 
+- name: remove the cgroup options from the kernel command line
+  lineinfile:
+    dest: /etc/default/grub
+    line: 'GRUB_CMDLINE_LINUX="${GRUB_CMDLINE_LINUX} cgroup_enable=memory swapaccount=1"'
+    state: absent
+  register: slurm_remove_grub
+
+- name: update grub
+  command: "{{ 'grub2-mkconfig -o /boot/grub2/grub.cfg' if ansible_os_family == 'RedHat' else 'update-grub' }}"
+  changed_when: true
+  when: slurm_remove_grub is changed # noqa no-handler
+
+- name: restore RemoveIPC in logind.conf
+  replace:
+    path: /etc/systemd/logind.conf
+    regexp: '^RemoveIPC=no$'
+    replace: '#RemoveIPC=yes'
+  notify: slurm remove restart logind
+
 # setup-user.yml creates the home directory owned by root, so "userdel -r"
 # refuses to remove it. Remove the account, then the directory.
 - name: remove the slurm user
@@ -193,3 +233,10 @@
   file:
     path: "{{ slurm_user_home }}"
     state: absent
+
+- name: say that a reboot is needed
+  debug:
+    msg: >-
+      Slurm is removed from {{ inventory_hostname }}. Reboot it so the kernel
+      command line without the cgroup options takes effect.
+  when: slurm_remove_grub is changed # noqa no-handler
