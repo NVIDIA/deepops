@@ -140,3 +140,8 @@ slurm_remove_confirm: false
 # on the hosts authenticates with it.
 slurm_remove_munge: true
 slurm_remove_ssh_unit: "{{ 'sshd.service' if ansible_os_family == 'RedHat' else 'ssh.service' }}"
+# Drops the accounting database on slurm-master. Back it up first.
+slurm_remove_accounting_db: false
+slurm_remove_db_name: slurm_acct_db
+# slurmctl_config_dir and slurm_ha_state_save_location live on shared storage.
+slurm_remove_shared_state: false

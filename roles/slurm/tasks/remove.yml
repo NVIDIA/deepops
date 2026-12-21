@@ -234,6 +234,26 @@
     path: "{{ slurm_user_home }}"
     state: absent
 
+- name: drop the accounting database
+  command: >-
+    mysql -e "DROP DATABASE IF EXISTS {{ slurm_remove_db_name }};
+    DROP USER IF EXISTS '{{ slurm_db_username }}'@'localhost';"
+  changed_when: true
+  when:
+    - slurm_remove_accounting_db | bool
+    - inventory_hostname in groups['slurm-master'] | default([])
+    - "'mariadb.service' in ansible_facts.services"
+
+- name: remove the state and configuration shared by the cluster
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ slurmctl_config_dir }}"
+    - "{{ slurm_ha_state_save_location }}"
+  run_once: true
+  when: slurm_remove_shared_state | bool
+
 - name: say that a reboot is needed
   debug:
     msg: >-
