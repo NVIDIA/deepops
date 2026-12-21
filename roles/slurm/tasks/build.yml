@@ -94,12 +94,14 @@
     slurm_build: yes
   when: slurm_build_once and slurm_is_build_host and not slurm_staged.stat.exists
 
-# service-files.yml copies the systemd units from the build tree on every run.
-# A host that already has the right Slurm version but never received that
-# tree (for example after an earlier run that failed) still needs the archive.
+# service-files.yml copies the systemd units from the build tree on every run,
+# and removing Slurm needs the file list. A host that already has the right
+# Slurm version but never received them (for example after an earlier run that
+# failed, or from an archive made before the list was added) still needs the
+# archive.
 - name: check for the build tree from the build host
   stat:
-    path: "{{ slurm_build_dir }}/etc/slurmd.service"
+    path: "{{ slurm_build_manifest }}"
   register: slurm_build_tree_here
   when: not slurm_is_build_host
 
