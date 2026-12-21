@@ -12,6 +12,8 @@ slurm_build_deps:
   - pam-devel
   - http-parser-devel
   - json-c-devel
+  # cgroup/v2 is only built when configure finds dbus-1.
+  - dbus-devel
   - perl-ExtUtils-MakeMaker
   - libatomic
 
