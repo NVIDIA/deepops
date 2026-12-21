@@ -20,12 +20,34 @@ How to remove a DeepOps Slurm deployment from a node, including the single-node
 ## Before you start
 
 DeepOps installs Slurm from source and makes a number of system-level changes
-on each node. There is no "undo" playbook: unlike the Kubernetes deployment,
-which has the Kubespray reset playbook (see
-[Reset the Cluster](../k8s-cluster/README.md#reset-the-cluster)), removing
-Slurm is a manual procedure. The cleanest result on a node that is going to
-be repurposed is always a fresh OS install. Use the steps below when that is
-not an option.
+on each node. The cleanest result on a node that is going to be repurposed is
+always a fresh OS install. When that is not an option, the
+`playbooks/slurm-cluster/slurm-remove.yml` playbook runs the procedure below
+on every host in the inventory, compute nodes first:
+
+```bash
+ansible-playbook playbooks/slurm-cluster/slurm-remove.yml -e slurm_remove_confirm=true
+```
+
+It leaves the NVIDIA driver, CUDA, Enroot/Pyxis, MariaDB and the monitoring
+stack in place, and by default it also keeps the accounting database and the
+shared state on `/sw`. These variables change what it removes:
+
+| Variable | Default | Effect |
+|---|---|---|
+| `slurm_remove_confirm` | `false` | Must be `true`, or the playbook stops before changing anything |
+| `slurm_remove_munge` | `true` | Stop munge, remove the package and `/etc/munge` |
+| `slurm_remove_accounting_db` | `false` | Drop `slurm_remove_db_name` (`slurm_acct_db`) and the DB user on `slurm-master`. Back it up first |
+| `slurm_remove_shared_state` | `false` | Delete `slurmctl_config_dir` and `slurm_ha_state_save_location` once |
+
+Hosts installed with `slurm_build_once` have no build tree to run
+`make uninstall` from. The playbook removes their Slurm files using the list
+the build archive leaves in `slurm_build_manifest`. A host that has neither is
+reported, and its Slurm binaries are left for the manual steps below. Reboot
+the compute nodes afterwards so the kernel command line change takes effect.
+
+The rest of this page describes what the playbook removes and how to do it by
+hand.
 
 Everything here assumes the default variable values from
 `roles/slurm/defaults/main.yml`. If your `config/group_vars/slurm-cluster.yml`

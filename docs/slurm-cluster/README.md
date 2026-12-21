@@ -265,4 +265,4 @@ For instructions on separating these functions, see the [large deployment guide]
 
 ## Uninstalling Slurm
 
-DeepOps has no automated Slurm uninstall playbook (the Kubernetes side has the Kubespray reset playbook, see [Reset the Cluster](../k8s-cluster/README.md#reset-the-cluster)). For the list of services, files, and system changes the Slurm playbook makes, and a manual procedure to undo them, see the [Slurm uninstall guide](./slurm-uninstall.md).
+To remove Slurm, run `playbooks/slurm-cluster/slurm-remove.yml` with `-e slurm_remove_confirm=true`. For what it removes, what it keeps, and the manual procedure it follows, see the [Slurm uninstall guide](./slurm-uninstall.md).

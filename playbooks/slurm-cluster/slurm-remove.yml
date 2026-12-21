@@ -1,0 +1,25 @@
+---
+# Remove the Slurm deployment that slurm-cluster.yml made. Compute nodes go
+# first so slurmctld does not try to keep them registered.
+#
+#   ansible-playbook playbooks/slurm-cluster/slurm-remove.yml -e slurm_remove_confirm=true
+#
+# Optional: -e slurm_remove_accounting_db=true (drops the accounting database),
+# -e slurm_remove_shared_state=true (deletes /sw/.slurm and /sw/slurm),
+# -e slurm_remove_munge=false (keeps munge). See docs/slurm-cluster/slurm-uninstall.md.
+
+- hosts: slurm-node
+  become: yes
+  tasks:
+    - name: remove slurm from the compute nodes
+      include_role:
+        name: slurm
+        tasks_from: remove
+
+- hosts: slurm-cluster:!slurm-node
+  become: yes
+  tasks:
+    - name: remove slurm from the other hosts
+      include_role:
+        name: slurm
+        tasks_from: remove
