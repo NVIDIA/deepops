@@ -1,0 +1,195 @@
+---
+# Remove what the slurm role installed on this host. The manual procedure this
+# automates is docs/slurm-cluster/slurm-uninstall.md. The NVIDIA driver, CUDA,
+# Enroot/Pyxis and other roles are left alone.
+
+- name: check that the removal was confirmed
+  assert:
+    that: slurm_remove_confirm | bool
+    fail_msg: >-
+      This deletes the Slurm binaries, configuration, state and logs on
+      {{ inventory_hostname }}. Re-run with -e slurm_remove_confirm=true.
+    quiet: true
+
+- name: gather os specific variables
+  include_vars: "{{ item }}"
+  with_first_found:
+    - files:
+      - "{{ ansible_distribution | lower }}.yml"
+      - "{{ ansible_os_family | lower }}.yml"
+      paths:
+      - ../vars
+      skip: true
+
+# slurm_build_once (when present) installs from an archive and leaves a file
+# list instead of a build tree.
+- name: work out the paths of the build artifacts
+  set_fact:
+    slurm_remove_file_list: "{{ slurm_build_manifest | default(slurm_build_dir ~ '/installed-files.txt') }}"
+    slurm_remove_stage_dir: "{{ slurm_build_stage_dir | default(deepops_dir ~ '/build/stage') }}"
+
+- name: gather service facts
+  service_facts:
+
+- name: stop and disable the Slurm services
+  systemd:
+    name: "{{ item }}"
+    state: stopped
+    enabled: no
+  loop:
+    - slurmd.service
+    - slurmctld.service
+    - slurmdbd.service
+  when: item in ansible_facts.services
+
+# PAM first: pam.d must not point at pam_slurm_adopt.so once it is deleted.
+- name: remove the pam_slurm_adopt block from /etc/pam.d/sshd
+  blockinfile:
+    path: /etc/pam.d/sshd
+    marker: "# {mark} ANSIBLE MANAGED BLOCK (ansible-role-slurm)"
+    state: absent
+
+- name: restore pam_systemd.so
+  replace:
+    path: "{{ '/etc/pam.d/password-auth' if ansible_os_family == 'RedHat' else '/etc/pam.d/common-session' }}"
+    regexp: '^# (.*pam_systemd\.so.*) # ANSIBLE MANAGED \(ansible-role-slurm\)$'
+    replace: '\1'
+
+- name: look for the file list from the build archive
+  stat:
+    path: "{{ slurm_remove_file_list }}"
+  register: slurm_remove_manifest
+
+- name: look for the Slurm build tree
+  stat:
+    path: "{{ slurm_build_dir }}/Makefile"
+  register: slurm_remove_makefile
+
+# slurm_build_once hosts have only the file list; other hosts have the build
+# tree, whose Makefile knows what "make install" wrote.
+- name: remove the files listed by the build archive
+  shell: |
+    set -o pipefail
+    grep '^/' {{ slurm_remove_file_list }} > /tmp/slurm-remove-files
+    # rm without -r cannot delete a directory, even if the list is wrong.
+    xargs -r -d '\n' rm -f -- < /tmp/slurm-remove-files
+    # Then the directories Slurm owns (every parent of a listed file whose
+    # path names slurm, hwloc or PMIx), deepest first, if they are now empty.
+    awk -F/ '{ p = ""; for (i = 2; i < NF; i++) { p = p "/" $i; print p } }' /tmp/slurm-remove-files \
+      | grep -iE '/slurm|^{{ hwloc_install_prefix }}|^{{ pmix_install_prefix }}' | sort -ru \
+      | xargs -r -d '\n' rmdir --ignore-fail-on-non-empty --
+    rm -f /tmp/slurm-remove-files
+  args:
+    executable: /bin/bash
+  changed_when: true
+  when: slurm_remove_manifest.stat.exists
+
+- name: uninstall Slurm and pam_slurm_adopt with the build tree
+  shell: |
+    make uninstall
+    make -C contribs/pam_slurm_adopt uninstall
+  args:
+    chdir: "{{ slurm_build_dir }}"
+  changed_when: true
+  when:
+    - not slurm_remove_manifest.stat.exists
+    - slurm_remove_makefile.stat.exists
+
+- name: report a host whose Slurm files cannot be found
+  debug:
+    msg: >-
+      {{ inventory_hostname }} has neither {{ slurm_remove_file_list }} nor a
+      build tree in {{ slurm_build_dir }}. The Slurm binaries under
+      {{ slurm_install_prefix }} and pam_slurm_adopt.so were left in place;
+      remove them by hand as docs/slurm-cluster/slurm-uninstall.md describes.
+  when:
+    - not slurm_remove_manifest.stat.exists
+    - not slurm_remove_makefile.stat.exists
+
+- name: remove the build trees, hwloc, PMIx, units, configuration, state and logs
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ slurm_build_dir }}"
+    - "{{ pmix_build_dir }}"
+    - "{{ hwloc_build_dir }}"
+    - "{{ slurm_remove_stage_dir }}"
+    - "{{ pmix_install_prefix }}"
+    - "{{ hwloc_install_prefix }}"
+    - "{{ slurm_install_prefix }}/lib/slurm"
+    - "{{ slurm_install_prefix }}/include/slurm"
+    - /etc/ld.so.conf.d/slurm.conf
+    - /etc/systemd/system/slurmctld.service
+    - /etc/systemd/system/slurmdbd.service
+    - /etc/systemd/system/slurmd.service
+    - /etc/systemd/system/slurmd.service.d
+    - "{{ slurm_config_dir }}"
+    - /var/spool/slurm
+    - /var/log/slurm
+    - "{{ slurm_sysconf_dir }}/slurmd"
+    - /etc/rsyslog.d/99-slurm.conf
+    - /etc/localusers
+  register: slurm_remove_files
+  notify:
+    - slurm remove daemon-reload
+    - slurm remove ldconfig
+    - slurm remove restart rsyslog
+
+- name: find the build archives
+  find:
+    paths: "{{ deepops_dir }}/build"
+    patterns: "slurm-*-hwloc-*-pmix-*.tar.gz*"
+  register: slurm_remove_archives
+
+- name: remove the build archives
+  file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ slurm_remove_archives.files }}"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: stop munge
+  systemd:
+    name: munge.service
+    state: stopped
+    enabled: no
+  when:
+    - slurm_remove_munge | bool
+    - "'munge.service' in ansible_facts.services"
+
+- name: remove munge (Debian family)
+  apt:
+    name: munge
+    state: absent
+    purge: yes
+  when:
+    - slurm_remove_munge | bool
+    - ansible_os_family == "Debian"
+
+- name: remove munge (Red Hat family)
+  package:
+    name: munge
+    state: absent
+  when:
+    - slurm_remove_munge | bool
+    - ansible_os_family == "RedHat"
+
+- name: remove the munge key
+  file:
+    path: /etc/munge
+    state: absent
+  when: slurm_remove_munge | bool
+
+# setup-user.yml creates the home directory owned by root, so "userdel -r"
+# refuses to remove it. Remove the account, then the directory.
+- name: remove the slurm user
+  user:
+    name: "{{ slurm_username }}"
+    state: absent
+
+- name: remove the slurm user's home directory
+  file:
+    path: "{{ slurm_user_home }}"
+    state: absent
