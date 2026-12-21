@@ -26,6 +26,9 @@ slurm_build_once: no
 slurm_build_host: "{{ ansible_play_hosts_all | first }}"
 slurm_build_stage_dir: "{{ deepops_dir }}/build/stage"
 slurm_build_archive: "{{ deepops_dir }}/build/slurm-{{ slurm_version }}-hwloc-{{ hwloc_version }}-pmix-{{ pmix_version }}.tar.gz"
+# Every file the build archive installs, one absolute path per line. Written on
+# all hosts when slurm_build_once is set; used to remove Slurm again.
+slurm_build_manifest: "{{ slurm_build_dir }}/installed-files.txt"
 # Directory on the Ansible controller that holds the archive while it is copied.
 slurm_build_fetch_dir: /tmp/deepops-slurm-build
 # Top-level paths that must stay symlinks after the build archive is unpacked.

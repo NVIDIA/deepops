@@ -16,6 +16,38 @@
   register: slurm_build_archive_stat
   when: slurm_is_build_host
 
+# Hosts that unpack the archive have no build tree to run "make uninstall"
+# from, so the archive carries the list of every file it installs.
+- name: list the files in the build archive
+  shell: |
+    set -o pipefail
+    manifest={{ slurm_build_stage_dir }}/slurm{{ slurm_build_manifest }}
+    mkdir -p "$(dirname "$manifest")"
+    { for d in hwloc pmix slurm; do
+        (cd {{ slurm_build_stage_dir }}/$d && find . ! -type d ! -path ".{{ slurm_build_manifest }}")
+      done | sed 's|^\./|/|'
+      echo {{ slurm_build_manifest }}
+    } | sort -u > "$manifest.new"
+    if cmp -s "$manifest.new" "$manifest"; then
+      rm -f "$manifest.new"
+    else
+      mv "$manifest.new" "$manifest"
+      echo changed
+    fi
+  args:
+    executable: /bin/bash
+  register: slurm_build_manifest_list
+  changed_when: "'changed' in slurm_build_manifest_list.stdout"
+  when: slurm_is_build_host
+
+- name: keep the file list on the build host too
+  copy:
+    src: "{{ slurm_build_stage_dir }}/slurm{{ slurm_build_manifest }}"
+    dest: "{{ slurm_build_manifest }}"
+    remote_src: yes
+    mode: "0644"
+  when: slurm_is_build_host
+
 - name: pack the build for the other hosts
   shell: >-
     tar -czf {{ slurm_build_archive }}.tmp
@@ -25,7 +57,9 @@
     && mv {{ slurm_build_archive }}.tmp {{ slurm_build_archive }}
   when:
     - slurm_is_build_host
-    - hwloc_build | default(false) or pmix_build | default(false) or slurm_build or not slurm_build_archive_stat.stat.exists
+    - >-
+      hwloc_build | default(false) or pmix_build | default(false) or slurm_build
+      or slurm_build_manifest_list is changed or not slurm_build_archive_stat.stat.exists
 
 - name: fetch the build archive to the controller
   fetch:
@@ -87,9 +121,12 @@
     - not slurm_is_build_host and slurm_install_from_build_host
     - item.0.stat.islnk | default(false)
 
-- name: check that the build archive carried the systemd units
+- name: check that the build archive carried the systemd units and the file list
   stat:
-    path: "{{ slurm_build_dir }}/etc/slurmd.service"
+    path: "{{ item }}"
+  loop:
+    - "{{ slurm_build_dir }}/etc/slurmd.service"
+    - "{{ slurm_build_manifest }}"
   register: slurm_build_unit
   failed_when: not slurm_build_unit.stat.exists
   when: not slurm_is_build_host and slurm_install_from_build_host
