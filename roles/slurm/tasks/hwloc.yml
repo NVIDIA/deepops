@@ -130,7 +130,7 @@
   when: hwloc_build
 
 - name: install hwloc into the staging directory for the other hosts
-  shell: "rm -rf {{ slurm_build_stage_dir }}/hwloc && make install DESTDIR={{ slurm_build_stage_dir }}/hwloc >> build.log 2>&1"
-  args:
-    chdir: "{{ hwloc_build_dir }}"
+  include_tasks: build-stage.yml
+  vars:
+    slurm_stage_component: hwloc
   when: hwloc_build and slurm_build_once

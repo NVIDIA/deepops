@@ -1,0 +1,45 @@
+---
+# Runs the slurm role's build-once task files on local stand-in hosts.
+# run-tests.sh writes the inventory and chooses the steps with test_* vars.
+- name: build once on stand-in hosts
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: check that the hosts can share one build
+      include_role:
+        name: slurm
+        tasks_from: build-preflight
+
+    - name: decide which host builds, as build.yml does
+      set_fact:
+        slurm_is_build_host: "{{ inventory_hostname == slurm_build_host_resolved }}"
+        slurm_install_from_build_host: "{{ inventory_hostname in test_needs_archive | default([]) }}"
+        hwloc_build: false
+        pmix_build: false
+        slurm_build: false
+
+    - name: fail the build host before it delivers anything
+      fail:
+        msg: test_builder_fails is set
+      when: slurm_is_build_host and test_builder_fails | default(false) | bool
+
+    - name: stage the components on the build host
+      include_role:
+        name: slurm
+        tasks_from: build-stage
+      vars:
+        slurm_stage_component: "{{ item }}"
+      loop: "{{ test_stage_components | default(['hwloc', 'pmix', 'slurm']) }}"
+      when: slurm_is_build_host and test_stage | default(false) | bool
+
+    - name: mark the hosts that reached the distribution step
+      file:
+        path: "{{ test_work }}/reached-{{ inventory_hostname }}"
+        state: touch
+        mode: "0644"
+
+    - name: distribute the build
+      include_role:
+        name: slurm
+        tasks_from: build-once
+      when: test_distribute | default(false) | bool
