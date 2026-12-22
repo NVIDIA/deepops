@@ -43,17 +43,29 @@
   when: item in ansible_facts.services
 
 # PAM first: pam.d must not point at pam_slurm_adopt.so once it is deleted.
+# A host without sshd or with a minimal PAM setup may lack these files; skip
+# a missing file, but fail when a file that is there cannot be changed.
+- name: look for the PAM files the slurm role changes
+  stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/pam.d/sshd
+    - "{{ '/etc/pam.d/password-auth' if ansible_os_family == 'RedHat' else '/etc/pam.d/common-session' }}"
+  register: slurm_remove_pam_files
+
 - name: remove the pam_slurm_adopt block from /etc/pam.d/sshd
   blockinfile:
-    path: /etc/pam.d/sshd
+    path: "{{ slurm_remove_pam_files.results[0].item }}"
     marker: "# {mark} ANSIBLE MANAGED BLOCK (ansible-role-slurm)"
     state: absent
+  when: slurm_remove_pam_files.results[0].stat.exists
 
 - name: restore pam_systemd.so
   replace:
-    path: "{{ '/etc/pam.d/password-auth' if ansible_os_family == 'RedHat' else '/etc/pam.d/common-session' }}"
+    path: "{{ slurm_remove_pam_files.results[1].item }}"
     regexp: '^# (.*pam_systemd\.so.*) # ANSIBLE MANAGED \(ansible-role-slurm\)$'
     replace: '\1'
+  when: slurm_remove_pam_files.results[1].stat.exists
 
 - name: look for the file list from the build archive
   stat:
