@@ -28,6 +28,25 @@
     slurm_remove_file_list: "{{ slurm_build_manifest | default(slurm_build_dir ~ '/installed-files.txt') }}"
     slurm_remove_stage_dir: "{{ slurm_build_stage_dir | default(deepops_dir ~ '/build/stage') }}"
 
+# These are deleted recursively further down. An empty value, a relative path
+# or / would take much more than Slurm with it, so stop before changing
+# anything.
+- name: check the directories that are removed recursively
+  assert:
+    that: item | string | regex_replace('/+$', '') is match('/.')
+    fail_msg: >-
+      Refusing to remove "{{ item }}": set it to an absolute path below /.
+    quiet: true
+  loop:
+    - "{{ slurm_build_dir }}"
+    - "{{ pmix_build_dir }}"
+    - "{{ hwloc_build_dir }}"
+    - "{{ slurm_remove_stage_dir }}"
+    - "{{ pmix_install_prefix }}"
+    - "{{ hwloc_install_prefix }}"
+    - "{{ slurm_config_dir }}"
+    - "{{ slurm_user_home }}"
+
 - name: gather service facts
   service_facts:
 
@@ -43,17 +62,29 @@
   when: item in ansible_facts.services
 
 # PAM first: pam.d must not point at pam_slurm_adopt.so once it is deleted.
+# A host without sshd or with a minimal PAM setup may lack these files; skip
+# a missing file, but fail when a file that is there cannot be changed.
+- name: look for the PAM files the slurm role changes
+  stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/pam.d/sshd
+    - "{{ '/etc/pam.d/password-auth' if ansible_os_family == 'RedHat' else '/etc/pam.d/common-session' }}"
+  register: slurm_remove_pam_files
+
 - name: remove the pam_slurm_adopt block from /etc/pam.d/sshd
   blockinfile:
-    path: /etc/pam.d/sshd
+    path: "{{ slurm_remove_pam_files.results[0].item }}"
     marker: "# {mark} ANSIBLE MANAGED BLOCK (ansible-role-slurm)"
     state: absent
+  when: slurm_remove_pam_files.results[0].stat.exists
 
 - name: restore pam_systemd.so
   replace:
-    path: "{{ '/etc/pam.d/password-auth' if ansible_os_family == 'RedHat' else '/etc/pam.d/common-session' }}"
+    path: "{{ slurm_remove_pam_files.results[1].item }}"
     regexp: '^# (.*pam_systemd\.so.*) # ANSIBLE MANAGED \(ansible-role-slurm\)$'
     replace: '\1'
+  when: slurm_remove_pam_files.results[1].stat.exists
 
 - name: read the DeviceAllow drop-in of the SSH unit
   slurp:
@@ -90,23 +121,56 @@
 # tree, whose Makefile knows what "make install" wrote.
 - name: remove the files listed by the build archive
   shell: |
-    set -o pipefail
-    grep '^/' {{ slurm_remove_file_list }} > /tmp/slurm-remove-files
+    set -euo pipefail
+    # mktemp makes a new root-owned file (mode 0600) that no other user can
+    # have created in advance, and the trap removes it however the task ends.
+    list=$(mktemp)
+    trap 'rm -f "$list"' EXIT
+    # awk, not grep: no absolute path in the list is not an error, but a list
+    # that cannot be read still is. The list names itself; it is removed last.
+    awk 'substr($0, 1, 1) == "/" && $0 != ENVIRON["SLURM_REMOVE_FILE_LIST"]' \
+      "$SLURM_REMOVE_FILE_LIST" > "$list"
     # rm without -r cannot delete a directory, even if the list is wrong.
-    xargs -r -d '\n' rm -f -- < /tmp/slurm-remove-files
+    xargs -r -d '\n' rm -f -- < "$list"
     # Then the directories Slurm owns (every parent of a listed file whose
-    # path names slurm, hwloc or PMIx), deepest first, if they are now empty.
-    awk -F/ '{ p = ""; for (i = 2; i < NF; i++) { p = p "/" $i; print p } }' /tmp/slurm-remove-files \
-      | grep -iE '/slurm|^{{ hwloc_install_prefix }}|^{{ pmix_install_prefix }}' | sort -ru \
-      | xargs -r -d '\n' rmdir --ignore-fail-on-non-empty --
-    rm -f /tmp/slurm-remove-files
+    # path names slurm, or that is inside the hwloc or PMIx prefix), deepest
+    # first, if they are now empty. The prefixes are compared as literal
+    # strings (ENVIRON, unlike -v, keeps backslashes as they are); an empty
+    # prefix or / matches nothing.
+    awk -F/ '
+      function inside(p, prefix) {
+        sub(/\/+$/, "", prefix)
+        return prefix != "" && (p == prefix || index(p, prefix "/") == 1)
+      }
+      {
+        p = ""
+        for (i = 2; i < NF; i++) {
+          p = p "/" $i
+          if (tolower(p) ~ /\/slurm/ ||
+              inside(p, ENVIRON["HWLOC_PREFIX"]) || inside(p, ENVIRON["PMIX_PREFIX"]))
+            print p
+        }
+      }
+    ' "$list" | LC_ALL=C sort -ru | while IFS= read -r dir; do
+      # Already gone (a repeated run) or a symlink: rmdir would fail.
+      if [ -d "$dir" ] && [ ! -L "$dir" ]; then
+        rmdir --ignore-fail-on-non-empty -- "$dir"
+      fi
+    done
+    # Last, so that a run that fails above can be repeated with the same list.
+    rm -f -- "$SLURM_REMOVE_FILE_LIST"
   args:
     executable: /bin/bash
+  environment:
+    SLURM_REMOVE_FILE_LIST: "{{ slurm_remove_file_list }}"
+    HWLOC_PREFIX: "{{ hwloc_install_prefix }}"
+    PMIX_PREFIX: "{{ pmix_install_prefix }}"
   changed_when: true
   when: slurm_remove_manifest.stat.exists
 
 - name: uninstall Slurm and pam_slurm_adopt with the build tree
   shell: |
+    set -e
     make uninstall
     make -C contribs/pam_slurm_adopt uninstall
   args:

@@ -42,11 +42,13 @@
   command: ldconfig
   changed_when: true
 
+# Only when rsyslog was running: restarting an installed but stopped or
+# disabled rsyslog would start it.
 - name: slurm remove restart rsyslog
   service:
     name: rsyslog
     state: restarted
-  when: "'rsyslog.service' in ansible_facts.services"
+  when: ansible_facts.services['rsyslog.service']['state'] | default('') == 'running'
 
 - name: slurm remove restart logind
   service:
