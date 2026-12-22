@@ -113,6 +113,133 @@ refused "$c" "OUT_DIR reaching into the checkout through a symlink is refused" "
 c="$work/b-resume"; bundle_stubs "$c"; new_checkout "$c/deepops"
 refused "$c" "RESUME=1 never deletes a checkout that sits at OUT_DIR/deepops" "$c" "$c/nonexistent" OUT_DIR="$c" RESUME=1
 
+# ---------------------------------------------------------------------------
+# serve.sh: installing Docker from the bundle, and temporary files
+# ---------------------------------------------------------------------------
+# serve.sh must run as root on Ubuntu and reads /etc/os-release, and the
+# permission cases need the real _apt user. Elsewhere these cases skip.
+echo
+echo "serve.sh -- _apt access and temporary files"
+
+serve_ready() {
+    [ "$(id -u)" = 0 ] || { echo "not root"; return 1; }
+    [ -r /etc/os-release ] && grep -q '^ID=ubuntu$' /etc/os-release || { echo "not Ubuntu"; return 1; }
+    id -u _apt >/dev/null 2>&1 || { echo "no _apt user"; return 1; }
+    command -v runuser >/dev/null || { echo "no runuser"; return 1; }
+    ! command -v docker >/dev/null || { echo "docker is installed, serve.sh would skip the install"; return 1; }
+}
+
+# new_bundle DIR: the parts of an unpacked bundle serve.sh reads, readable by
+# everyone, with serve.sh copied in
+new_bundle() {
+    local codename
+    codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+    mkdir -p "$1/mirror/apt/$codename/base" "$1/images"
+    printf 'codename=%s\ndocker_version=28.3.3\ncontainerd_version=1.6.32-1\n' "$codename" > "$1/MANIFEST"
+    echo "stub keyring" > "$1/mirror/apt/deepops-airgap.gpg"
+    echo "stub InRelease" > "$1/mirror/apt/$codename/base/InRelease"
+    : > "$1/images/nginx.tar"; : > "$1/images/registry.tar"
+    printf 'nginx.tar nginx:1 library/nginx:1\nregistry.tar registry:2 library/registry:2\n' > "$1/images/images.txt"
+    cp "$repo/scripts/airgap/serve.sh" "$1/serve.sh"
+    chmod -R a+rX "$1"
+}
+
+# serve_stubs CASE_DIR: apt-get that logs its subcommand and exits $APT_RC;
+# curl that always answers. A docker stub is added only by cases that need one.
+serve_stubs() {
+    mkdir -p "$1/bin" "$1/tmp"
+    cat > "$1/bin/apt-get" <<STUB
+#!/usr/bin/env bash
+for a in "\$@"; do case "\$a" in update|install) echo "\$a" >> "$1/apt.log" ;; esac; done
+exit "\${APT_RC:-0}"
+STUB
+    printf '#!/usr/bin/env bash\necho "{}"\n' > "$1/bin/curl"
+    chmod +x "$1/bin/"*
+}
+
+# docker_stub CASE_DIR LOAD_OUTPUT: docker whose "load" prints LOAD_OUTPUT
+docker_stub() {
+    cat > "$1/bin/docker" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+    load) [ -z "$2" ] || echo "$2" ;;
+    ps) ;;
+    *) ;;
+esac
+exit 0
+STUB
+    chmod +x "$1/bin/docker"
+}
+
+# run_serve CASE_DIR BUNDLE_DIR [VAR=VALUE...]
+run_serve() {
+    local c=$1 b=$2; shift 2
+    env PATH="$c/bin:$PATH" TMPDIR="$c/tmp" REGISTRY_DATA="$c/registry" "$@" bash "$b/serve.sh" 10.0.0.5 2>&1
+}
+
+if reason=$(serve_ready); then
+    # mktemp -d made the work directory 0700. Open it so that only the cases
+    # that close a directory on purpose are unreadable to _apt.
+    chmod 0755 "$work"
+    # A bundle unpacked under a directory only root can enter, as under /root.
+    c="$work/s-private"; serve_stubs "$c"; mkdir -p "$c/private"; new_bundle "$c/private/bundle"; chmod 0700 "$c/private"
+    out=$(run_serve "$c" "$c/private/bundle"); rc=$?
+    if [ "$rc" != 0 ] && printf '%s' "$out" | grep -q 'ERROR: user _apt cannot read' && [ ! -e "$c/apt.log" ]; then
+        ok "bundle under a directory _apt cannot enter: stops before apt with the cause"
+    else
+        no "bundle under a directory _apt cannot enter: stops before apt with the cause" \
+           "rc=$rc apt=$(cat "$c/apt.log" 2>/dev/null | tr '\n' ' ') out=$(printf '%s' "$out" | tail -1)"
+    fi
+
+    c="$work/s-keyring"; serve_stubs "$c"; new_bundle "$c/bundle"; chmod 0600 "$c/bundle/mirror/apt/deepops-airgap.gpg"
+    out=$(run_serve "$c" "$c/bundle"); rc=$?
+    if [ "$rc" != 0 ] && printf '%s' "$out" | grep -q 'ERROR: user _apt cannot read .*deepops-airgap.gpg' && [ ! -e "$c/apt.log" ]; then
+        ok "keyring _apt cannot read: stops before apt with the cause"
+    else
+        no "keyring _apt cannot read: stops before apt with the cause" \
+           "rc=$rc apt=$(cat "$c/apt.log" 2>/dev/null | tr '\n' ' ') out=$(printf '%s' "$out" | tail -1)"
+    fi
+
+    # Readable bundle: the check passes and apt runs. docker is still missing
+    # afterwards (apt-get is a stub), so serve.sh stops at "docker info".
+    c="$work/s-readable"; serve_stubs "$c"; new_bundle "$c/bundle"
+    out=$(run_serve "$c" "$c/bundle"); rc=$?
+    if [ "$(tr '\n' ' ' < "$c/apt.log" 2>/dev/null)" = "update install " ] && printf '%s' "$out" | grep -q 'docker is installed but not running'; then
+        ok "readable bundle: apt update and install run"
+    else
+        no "readable bundle: apt update and install run" "rc=$rc out=$(printf '%s' "$out" | tail -1)"
+    fi
+
+    c="$work/s-aptfail"; serve_stubs "$c"; new_bundle "$c/bundle"
+    out=$(run_serve "$c" "$c/bundle" APT_RC=100); rc=$?
+    left=$(ls -A "$c/tmp")
+    if [ "$rc" = 100 ] && grep -q update "$c/apt.log" 2>/dev/null && [ -z "$left" ]; then
+        ok "apt-get failure leaves no temporary files"
+    else
+        no "apt-get failure leaves no temporary files" "rc=$rc left in TMPDIR: $left out=$(printf '%s' "$out" | tail -1)"
+    fi
+
+    c="$work/s-loadfail"; serve_stubs "$c"; docker_stub "$c" ""; new_bundle "$c/bundle"
+    out=$(run_serve "$c" "$c/bundle"); rc=$?
+    left=$(ls -A "$c/tmp")
+    if [ "$rc" != 0 ] && printf '%s' "$out" | grep -q 'printed no image name' && [ -z "$left" ]; then
+        ok "image load failure leaves no temporary files"
+    else
+        no "image load failure leaves no temporary files" "rc=$rc left in TMPDIR: $left out=$(printf '%s' "$out" | tail -1)"
+    fi
+
+    c="$work/s-success"; serve_stubs "$c"; docker_stub "$c" "Loaded image: docker.io/library/nginx:1"; new_bundle "$c/bundle"
+    out=$(run_serve "$c" "$c/bundle"); rc=$?
+    left=$(ls -A "$c/tmp")
+    if [ "$rc" = 0 ] && printf '%s' "$out" | grep -q 'mirror ready' && [ -z "$left" ]; then
+        ok "successful run leaves no temporary files"
+    else
+        no "successful run leaves no temporary files" "rc=$rc left in TMPDIR: $left out=$(printf '%s' "$out" | tail -1)"
+    fi
+else
+    skipped "serve.sh cases" "$reason"
+fi
+
 echo
 printf '%d passed, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
 [ "$fail" = 0 ]

@@ -22,18 +22,28 @@ manifest() { awk -F= -v k="$1" '$1 == k {print substr($0, length(k) + 2)}' "${BU
 CODENAME=$(manifest codename)
 [ "${VERSION_CODENAME}" = "${CODENAME}" ] || log "note: this host is ${VERSION_CODENAME}, the bundle is ${CODENAME}"
 APT="${BUNDLE_DIR}/mirror/apt/${CODENAME}"
+KEYRING="${BUNDLE_DIR}/mirror/apt/deepops-airgap.gpg"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_DIR}"' EXIT
 
 # 1. Docker from the bundle (file:// repositories, system sources untouched)
 if ! command -v docker >/dev/null; then
     [ "${VERSION_CODENAME}" = "${CODENAME}" ] || die "docker is missing and this host's release does not match the bundle; install docker first"
+    # apt reads file:// repositories and the signed-by keyring as the _apt
+    # user. Without access, apt-get update fails with a misleading NO_PUBKEY.
+    if id -u _apt >/dev/null 2>&1; then
+        for f in "${KEYRING}" "${APT}/base/InRelease"; do
+            runuser -u _apt -- test -r "${f}" \
+                || die "user _apt cannot read ${f}, so apt cannot install docker from the bundle. Unpack the bundle where every user can read it (for example under /srv, not /root), or let other users traverse each parent directory (chmod o+x)"
+        done
+    fi
     log "installing docker from the bundle"
-    list=$(mktemp)
-    echo "deb [signed-by=${BUNDLE_DIR}/mirror/apt/deepops-airgap.gpg] file://${APT}/base ./" > "${list}"
+    list="${TMP_DIR}/sources.list"
+    echo "deb [signed-by=${KEYRING}] file://${APT}/base ./" > "${list}"
     pin="5:$(manifest docker_version)-1~ubuntu.${VERSION_ID}~${CODENAME}"
     opts=(-o Dir::Etc::sourcelist="${list}" -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0)
     apt-get "${opts[@]}" update -q
     apt-get "${opts[@]}" install -yq "docker-ce=${pin}" "docker-ce-cli=${pin}" "containerd.io=$(manifest containerd_version)"
-    rm -f "${list}"
 fi
 docker info >/dev/null 2>&1 || die "docker is installed but not running"
 
@@ -47,7 +57,8 @@ done
 # 3. Load images. Tag by the name docker load reports: an archive saved by
 # podman can carry a different name (localhost/..., docker.io/...) than images.txt.
 log "loading images"
-LOADED="$(mktemp)"
+LOADED="${TMP_DIR}/loaded"
+: > "${LOADED}"
 while read -r tar _ target; do
     name=$(docker load -i "${BUNDLE_DIR}/images/${tar}" | awk '/Loaded image/ {print $NF}' | tail -1)
     [ -n "${name}" ] || die "docker load printed no image name for ${tar}"
@@ -78,7 +89,6 @@ while read -r name target; do
     docker push -q "127.0.0.1:${REGISTRY_PORT}/${target}" >/dev/null
     log "  ${target}"
 done < "${LOADED}"
-rm -f "${LOADED}"
 
 # 6. Self-check
 curl -fs "http://127.0.0.1:${HTTP_PORT}/apt/${CODENAME}/base/InRelease" >/dev/null || die "HTTP mirror does not serve apt/${CODENAME}/base/InRelease"

@@ -86,8 +86,14 @@ Pick a host every node can reach, with about twice the bundle size free. It can
 be the Slurm controller. Avoid a GPU node with running workloads: installing
 Docker reloads systemd.
 
+Unpack the bundle in a directory every user can read, such as `/srv`. When
+Docker is missing, `serve.sh` installs it with apt straight from the bundle,
+and apt reads the bundle as the `_apt` user. `/root` and, on Ubuntu 22.04 and
+24.04, home directories (mode 0750) keep `_apt` out.
+
 ```bash
-tar -xzf deepops-airgap-22.04.tar.gz && cd deepops-airgap-22.04
+sudo install -d -o "$USER" /srv/airgap
+tar -xzf deepops-airgap-22.04.tar.gz -C /srv/airgap && cd /srv/airgap/deepops-airgap-22.04
 sudo ./serve.sh 10.0.0.5        # address the nodes use to reach this host
 ```
 
@@ -103,9 +109,12 @@ The HTTP mirror and the registry run as Docker containers with
 `airgap_registry_port` in `airgap.yml` too). Do not use port 5000: DeepOps runs
 its own registry there on the Slurm controller.
 
-If `docker is missing and this host's release does not match the bundle`
-appears, install Docker on the mirror host by hand or use a host with the same
-Ubuntu release.
+If it fails:
+
+| Message | Cause and fix |
+|---|---|
+| `docker is missing and this host's release does not match the bundle` | Install Docker on the mirror host by hand or use a host with the same Ubuntu release. |
+| `user _apt cannot read <file>` | The bundle is in a directory `_apt` cannot enter. Move it under `/srv` as above, or give other users execute permission on each parent directory (`chmod o+x`). |
 
 ## 3. Set up the controller (site)
 
