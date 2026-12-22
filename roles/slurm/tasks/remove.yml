@@ -75,8 +75,9 @@
     list=$(mktemp)
     trap 'rm -f "$list"' EXIT
     # awk, not grep: no absolute path in the list is not an error, but a list
-    # that cannot be read still is.
-    awk 'substr($0, 1, 1) == "/"' "$SLURM_REMOVE_FILE_LIST" > "$list"
+    # that cannot be read still is. The list names itself; it is removed last.
+    awk 'substr($0, 1, 1) == "/" && $0 != ENVIRON["SLURM_REMOVE_FILE_LIST"]' \
+      "$SLURM_REMOVE_FILE_LIST" > "$list"
     # rm without -r cannot delete a directory, even if the list is wrong.
     xargs -r -d '\n' rm -f -- < "$list"
     # Then the directories Slurm owns (every parent of a listed file whose
@@ -104,6 +105,8 @@
         rmdir --ignore-fail-on-non-empty -- "$dir"
       fi
     done
+    # Last, so that a run that fails above can be repeated with the same list.
+    rm -f -- "$SLURM_REMOVE_FILE_LIST"
   args:
     executable: /bin/bash
   environment:
