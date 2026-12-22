@@ -21,7 +21,8 @@ slurm_configure_nvml:  './configure --prefix={{ slurm_install_prefix }} --disabl
 slurm_force_rebuild: no
 # Build hwloc, PMIx and Slurm on one host only and copy the result to the other
 # hosts of the play, instead of compiling on every node. All hosts must run the
-# same OS release and architecture as the build host.
+# same OS release and architecture as the build host and use the same build
+# settings; the play checks this first and stops on every host if they differ.
 slurm_build_once: no
 slurm_build_host: "{{ ansible_play_hosts_all | first }}"
 slurm_build_stage_dir: "{{ deepops_dir }}/build/stage"

@@ -11,6 +11,7 @@
 #
 # Usage: tests/slurm-build-once/run-tests.sh [case ...]
 # DEEPOPS_TEST_ROOT runs the cases against another checkout's roles/.
+# KEEP_WORK=1 keeps the scratch tree of passing cases too.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -152,7 +153,9 @@ EOF
 # play [ansible-playbook args...]: run the test playbook; the log is $W/log.
 play() {
   write_inventory
-  mkdir -p "$W/cuda/include" && touch "$W/cuda/include/nvml.h"
+  if [ -z "${NO_CUDA:-}" ]; then
+    mkdir -p "$W/cuda/include" && touch "$W/cuda/include/nvml.h"
+  fi
   # The slurm_pam_lib_dir of the role's vars/ files takes precedence over
   # inventory variables, so it goes in as an extra variable.
   ( cd "$W" && PATH="$W/bin:$PATH" TMPDIR="$W/tmp" ANSIBLE_CONFIG="$W/ansible.cfg" \
@@ -172,7 +175,7 @@ run_case() {
   "case_$name"
   if [ "$case_failed" -eq 0 ]; then
     passed=$((passed + 1))
-    rm -rf "$W"
+    [ -n "${KEEP_WORK:-}" ] || rm -rf "$W"
   else
     failed=$((failed + 1))
     echo "    log: $W/log"
@@ -249,6 +252,78 @@ case_incomplete_archive_keeps_install() {
   check "the previous plugins are kept" [ -f "$P/lib/slurm/previous_plugin.so" ]
   check "the previous slurmd is kept" contains "$P/sbin/slurmd" previous
   check "no private copy of the archive is left" no_leftovers
+}
+
+# ---------------------------------------------------------------- preflight
+
+reached_none() {
+  ! ls "$W"/reached-* >/dev/null 2>&1
+}
+
+# preflight_fails <message>: the run stops on every host before any change.
+preflight_fails() {
+  check "the run fails" [ "$rc" -ne 0 ]
+  check "no host gets past the check" reached_none
+  check "the reason is given" contains "$W/log" "$1"
+}
+
+case_preflight_passes_matching_hosts() {
+  hosts+=("node2: {}")
+  play
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "every host gets past the check" \
+    test -e "$W/reached-builder" -a -e "$W/reached-node1" -a -e "$W/reached-node2"
+}
+
+case_preflight_build_host_left_out() {
+  hosts+=("node2: {}")
+  play --limit node1,node2
+  preflight_fails "The build host builder is not in this run"
+}
+
+case_preflight_build_host_differs() {
+  hosts+=("node2: {slurm_build_host: node2}")
+  play
+  preflight_fails "slurm_build_host differs between the hosts of the play"
+}
+
+case_preflight_architecture_differs() {
+  hosts+=("node2: {ansible_architecture: aarch64}")
+  play
+  preflight_fails "node2: architecture aarch64 instead of x86_64"
+}
+
+case_preflight_release_differs() {
+  hosts+=("node2: {ansible_distribution_version: '22.04'}")
+  play
+  preflight_fails "node2: distribution_version 22.04 instead of 24.04"
+}
+
+case_preflight_nvml_differs() {
+  # NVML off on the build host but on for node1: node1 would get a build
+  # without the GPU plugin.
+  hosts=("builder: {slurm_autodetect_nvml: false}" "node1: {}")
+  play
+  preflight_fails "node1: "
+  check "NVML is named as the difference" contains "$W/log" "nvml True instead of False"
+}
+
+case_preflight_missing_nvml_header_stops_every_host() {
+  NO_CUDA=1 play
+  preflight_fails "has no $W/cuda/include/nvml.h"
+}
+
+case_build_yml_runs_preflight_first() {
+  local py
+  py=$(head -1 "$(command -v ansible-playbook)" | sed 's/^#! *//')
+  "$py" - "$repo/roles/slurm/tasks/build.yml" > "$W/log" 2>&1 <<'EOF'
+import sys, yaml
+first = yaml.safe_load(open(sys.argv[1]))[0]
+assert first.get("include_tasks") == "build-preflight.yml", first
+assert first.get("when") == "slurm_build_once", first
+EOF
+  rc=$?
+  check "the first task of build.yml is the preflight" [ "$rc" -eq 0 ]
 }
 
 # ---------------------------------------------------------------- main

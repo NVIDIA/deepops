@@ -3,29 +3,19 @@
 # Install dependencies
 ###########################################
 
+# Before anything else, so an inventory that cannot share one build stops
+# the play before any host is changed.
+- name: check that the hosts can share one build
+  include_tasks: build-preflight.yml
+  when: slurm_build_once
+
 - name: Setup role
   include_tasks: setup-role.yml
 
 - name: decide which host builds
   set_fact:
-    slurm_is_build_host: "{{ (not slurm_build_once) or inventory_hostname == slurm_build_host }}"
+    slurm_is_build_host: "{{ (not slurm_build_once) or inventory_hostname == slurm_build_host_resolved }}"
     slurm_install_from_build_host: false
-
-- name: check that the build host can build the NVML GPU plugin
-  stat:
-    path: "{{ slurm_cuda_prefix }}/include/nvml.h"
-  register: slurm_build_nvml_header
-  when: slurm_build_once and slurm_is_build_host and slurm_autodetect_nvml
-
-- name: fail when the build host has no NVML header
-  fail:
-    msg: >-
-      slurm_build_once is set and {{ inventory_hostname }} builds for every node, but it has no
-      {{ slurm_cuda_prefix }}/include/nvml.h, so the GPU plugin would be missing on all nodes.
-      Install CUDA on it or set slurm_build_host to a host that has CUDA.
-  when:
-    - slurm_build_once and slurm_is_build_host and slurm_autodetect_nvml
-    - not slurm_build_nvml_header.stat.exists
 
 - name: configure alternative library path
   template:

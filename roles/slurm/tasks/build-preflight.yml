@@ -1,0 +1,96 @@
+---
+# slurm_build_once: one host builds for every host of the play, so check the
+# whole play before any host is changed. Every host evaluates the same
+# conditions, and any failure here ends the play for all hosts.
+
+- name: check that the hosts of the play can share one build
+  any_errors_fatal: true
+  block:
+    - name: load the OS-specific variables the build settings use
+      include_vars: "{{ item }}"
+      with_first_found:
+        - files:
+            - "{{ ansible_distribution | lower }}.yml"
+            - "{{ ansible_os_family | lower }}.yml"
+          paths:
+            - ../vars
+          skip: true
+
+    # Everything that decides what the build host compiles or where it
+    # installs. The other hosts get exactly what the build host built, so
+    # their settings must be the same.
+    - name: record the build host and the build settings of each host
+      set_fact:
+        slurm_build_host_resolved: "{{ slurm_build_host }}"
+        slurm_build_settings:
+          distribution: "{{ ansible_distribution }}"
+          distribution_version: "{{ ansible_distribution_version }}"
+          architecture: "{{ ansible_architecture }}"
+          slurm_version: "{{ slurm_version }}"
+          slurm_install_prefix: "{{ slurm_install_prefix }}"
+          slurm_build_dir: "{{ slurm_build_dir }}"
+          slurm_pam_lib_dir: "{{ slurm_pam_lib_dir }}"
+          slurm_configure: "{{ slurm_configure_nvml if slurm_autodetect_nvml | bool else slurm_configure }}"
+          nvml: "{{ slurm_autodetect_nvml | bool }}"
+          lua: "{{ slurm_build_lua | bool }}"
+          hwloc: "{{ [hwloc_version, hwloc_install_prefix, hwloc_configure] if slurm_include_hwloc | bool else false }}"
+          pmix: "{{ [pmix_version, pmix_install_prefix, pmix_configure] if slurm_include_pmix | bool else false }}"
+          required_files: "{{ slurm_build_required_files }}"
+
+    - name: check that every host names the same build host
+      assert:
+        that: slurm_build_hosts | length == 1
+        fail_msg: >-
+          slurm_build_host differs between the hosts of the play
+          ({{ slurm_build_hosts | join(', ') }}). It must name one host for all of them.
+        quiet: true
+      vars:
+        slurm_build_hosts: "{{ ansible_play_hosts | map('extract', hostvars, 'slurm_build_host_resolved') | unique | list }}"
+
+    - name: check that the build host takes part in this run
+      assert:
+        that: slurm_build_host_resolved in ansible_play_hosts
+        fail_msg: >-
+          The build host {{ slurm_build_host_resolved }} is not in this run (left out by
+          --limit, unreachable or not in the play), so no host would build. Include it,
+          or set slurm_build_host to a host of this run.
+        quiet: true
+
+    - name: check that every host can use what the build host builds
+      assert:
+        that: slurm_build_mismatch | length == 0
+        fail_msg: >-
+          These hosts cannot use the build of {{ slurm_build_host_resolved }}, because
+          their OS release, architecture or build settings differ:
+          {{ slurm_build_mismatch | join('; ') }}.
+        quiet: true
+      vars:
+        slurm_build_reference: "{{ hostvars[slurm_build_host_resolved].slurm_build_settings }}"
+        slurm_build_mismatch: >-
+          {%- set found = [] -%}
+          {%- for host in ansible_play_hosts -%}
+          {%-   set theirs = hostvars[host].slurm_build_settings -%}
+          {%-   set differ = [] -%}
+          {%-   for key in slurm_build_reference if theirs[key] != slurm_build_reference[key] -%}
+          {%-     set short = (theirs[key] ~ slurm_build_reference[key]) | length < 60 -%}
+          {%-     set _ = differ.append(key ~ ((' ' ~ theirs[key] ~ ' instead of ' ~ slurm_build_reference[key]) if short else '')) -%}
+          {%-   endfor -%}
+          {%-   if differ -%}{%- set _ = found.append(host ~ ': ' ~ differ | join(', ')) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ found }}
+
+    - name: check that the build host can build the NVML GPU plugin
+      stat:
+        path: "{{ slurm_cuda_prefix }}/include/nvml.h"
+      register: slurm_build_nvml_header
+      when: inventory_hostname == slurm_build_host_resolved and slurm_autodetect_nvml | bool
+
+    - name: fail when the build host has no NVML header
+      fail:
+        msg: >-
+          slurm_build_once is set and {{ inventory_hostname }} builds for every host, but it
+          has no {{ slurm_cuda_prefix }}/include/nvml.h, so the GPU plugin would be missing on
+          all of them. Install CUDA on it or set slurm_build_host to a host that has CUDA.
+      when:
+        - inventory_hostname == slurm_build_host_resolved and slurm_autodetect_nvml | bool
+        - not slurm_build_nvml_header.stat.exists
