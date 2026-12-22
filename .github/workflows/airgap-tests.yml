@@ -1,0 +1,67 @@
+---
+name: test air-gap scripts and mirror keyring
+# scripts/airgap/*.sh and the mirrored CUDA repository tasks in nvidia_cuda and
+# nvidia_dcgm are not covered by molecule: they need a bundle, root on Ubuntu
+# and an apt repository. tests/airgap/ covers them with stubs and a local
+# signed repository; none of it needs the network.
+on:
+  push:
+    paths:
+      - 'scripts/airgap/**'
+      - 'roles/nvidia_cuda/tasks/install-ubuntu.yml'
+      - 'roles/nvidia_dcgm/tasks/install-ubuntu.yml'
+      - 'tests/airgap/**'
+      - '.github/workflows/airgap-tests.yml'
+  pull_request:
+    paths:
+      - 'scripts/airgap/**'
+      - 'roles/nvidia_cuda/tasks/install-ubuntu.yml'
+      - 'roles/nvidia_dcgm/tasks/install-ubuntu.yml'
+      - 'tests/airgap/**'
+      - '.github/workflows/airgap-tests.yml'
+  workflow_dispatch:
+
+jobs:
+  # bundle.sh and serve.sh. The serve.sh cases need root, Ubuntu and the _apt
+  # user, which the container gives; it has no docker, as serve.sh expects.
+  scripts:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: check out repo
+        uses: actions/checkout@v4
+
+      - name: run tests as root
+        run: |
+          set -o pipefail
+          bash tests/airgap/run-tests.sh 2>&1 | tee airgap-tests.log
+          if grep -qE '^[[:space:]]+skip ' airgap-tests.log; then
+            echo '::error::air-gap cases were skipped in the root container'
+            exit 1
+          fi
+
+  # The mirrored CUDA repository tasks of nvidia_cuda and nvidia_dcgm, run on
+  # the container itself against a signed local repository.
+  mirror-keyring:
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: check out repo
+        uses: actions/checkout@v4
+
+      - name: install dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ansible-core gpg gpg-agent python3-apt
+
+      - name: run the keyring cases
+        run: ansible-playbook -i localhost, -c local tests/airgap/mirror-keyring.yml
