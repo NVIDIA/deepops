@@ -27,8 +27,9 @@ slurm_build_once: no
 slurm_build_host: "{{ ansible_play_hosts_all | first }}"
 slurm_build_stage_dir: "{{ deepops_dir }}/build/stage"
 slurm_build_archive: "{{ deepops_dir }}/build/slurm-{{ slurm_version }}-hwloc-{{ hwloc_version }}-pmix-{{ pmix_version }}.tar.gz"
-# Directory on the Ansible controller that holds the archive while it is copied.
-slurm_build_fetch_dir: /tmp/deepops-slurm-build
+# Where each receiving host records the digest of the build archive it
+# installed, so a rerun skips the hosts that already have it.
+slurm_build_installed_digest_file: "{{ deepops_dir }}/build/slurm-build-once.sha256"
 # Files a complete build must contain, by component. With slurm_build_once the
 # build host publishes a stage only when all of its files are there, and the
 # other hosts check the archive for them before they remove their old plugins.

@@ -36,6 +36,9 @@ check() {
 contains() { grep -qF -- "$2" "$1"; }
 missing() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 same_file() { cmp -s "$1" "$2"; }
+sha256() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
+marker() { cat "$R/opt/deepops/build/slurm-build-once.sha256" 2>/dev/null; }
+marker_is() { [ "$(marker)" = "$1" ]; }
 leftovers() { find "$W/tmp" -maxdepth 1 -name 'deepops-slurm-*' | grep -q .; }
 no_leftovers() { ! leftovers; }
 
@@ -165,7 +168,7 @@ play() {
 }
 
 stage() { play -e test_stage=true "$@"; }
-stage_slurm() { stage -e '{"test_stage_components": ["slurm"]}'; }
+stage_slurm() { stage -e '{"test_stage_components": ["slurm"]}' "$@"; }
 
 run_case() {
   local name=$1
@@ -239,7 +242,8 @@ case_complete_archive_replaces_install() {
   check "the units arrived" [ -f "$R/opt/deepops/build/slurm/etc/slurmd.service" ]
   check "the directory symlink is kept" [ -L "$R/lib" ]
   check "the PAM module went through the symlink" [ -f "$R/usr/lib/security/pam_slurm_adopt.so" ]
-  check "no private copy of the archive is left" no_leftovers
+  check "the installed digest is recorded" marker_is "$(sha256 "$W/builder/slurm-build.tar.gz")"
+  check "no transfer directory or private copy is left" no_leftovers
 }
 
 case_incomplete_archive_keeps_install() {
@@ -252,6 +256,58 @@ case_incomplete_archive_keeps_install() {
   check "the previous plugins are kept" [ -f "$P/lib/slurm/previous_plugin.so" ]
   check "the previous slurmd is kept" contains "$P/sbin/slurmd" previous
   check "no private copy of the archive is left" no_leftovers
+}
+
+# ---------------------------------------------------------------- digests
+
+distribute() { play -e test_distribute=true "$@"; }
+
+# node1 installed build 1 in an earlier run; canary.so shows whether its
+# plugin directory is replaced again.
+installed_build_1() {
+  stage
+  distribute -e '{"test_needs_archive": ["node1"]}'
+  check "build 1 is installed" [ "$rc" -eq 0 ]
+  first_digest=$(marker)
+  echo canary > "$P/lib/slurm/canary.so"
+}
+
+case_unchanged_rerun_skips_unpacking() {
+  installed_build_1
+  # The version checks find nothing to do.
+  distribute
+  check "the rerun succeeds" [ "$rc" -eq 0 ]
+  check "the plugin directory is not replaced" [ -f "$P/lib/slurm/canary.so" ]
+  check "the installed digest is unchanged" marker_is "$first_digest"
+  check "no transfer directory or private copy is left" no_leftovers
+}
+
+case_rebuilt_same_version_is_delivered() {
+  installed_build_1
+  # Rebuilt with the same versions (slurm_force_rebuild, say), so the version
+  # checks still find nothing to do, but the archive differs.
+  FAKE_MAKE_BUILD=2 stage_slurm
+  distribute
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "the plugin directory is replaced" missing "$P/lib/slurm/canary.so"
+  check "slurmd is build 2" contains "$P/sbin/slurmd" "install 2"
+  check "the new digest is recorded" marker_is "$(sha256 "$W/builder/slurm-build.tar.gz")"
+  check "the new digest differs" [ "$(marker)" != "$first_digest" ]
+}
+
+case_failed_build_leaves_install_intact() {
+  installed_build_1
+  # The upgrade fails on the build host. An archive from the earlier run is
+  # still where the code before this change fetched it to.
+  cp "$W/builder/slurm-build.tar.gz" "$W/fetch/"
+  FAKE_MAKE_BUILD=2 FAKE_MAKE_FAIL=install stage_slurm \
+    -e test_distribute=true -e '{"test_needs_archive": ["node1"]}'
+  check "the run fails" [ "$rc" -ne 0 ]
+  check "node1 stops for want of this run's archive" contains "$W/log" "builder did not deliver a build archive in this run"
+  check "the plugin directory is kept" [ -f "$P/lib/slurm/canary.so" ]
+  check "slurmd is still build 1" contains "$P/sbin/slurmd" "install 1"
+  check "the installed digest is unchanged" marker_is "$first_digest"
+  check "no transfer directory or private copy is left" no_leftovers
 }
 
 # ---------------------------------------------------------------- preflight

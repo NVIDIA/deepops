@@ -22,6 +22,10 @@
     - name: record the build host and the build settings of each host
       set_fact:
         slurm_build_host_resolved: "{{ slurm_build_host }}"
+        # Set by the build host in build-once.yml once this run's archive is
+        # packed and fetched; empty until then.
+        slurm_build_archive_digest: ""
+        slurm_build_artifact_sha256: ""
         slurm_build_settings:
           distribution: "{{ ansible_distribution }}"
           distribution_version: "{{ ansible_distribution_version }}"
