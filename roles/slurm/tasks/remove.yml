@@ -118,6 +118,7 @@
 
 - name: uninstall Slurm and pam_slurm_adopt with the build tree
   shell: |
+    set -e
     make uninstall
     make -C contribs/pam_slurm_adopt uninstall
   args:
