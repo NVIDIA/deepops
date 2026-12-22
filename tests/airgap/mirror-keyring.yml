@@ -1,0 +1,98 @@
+---
+# Regression test for the mirrored CUDA repository in roles/nvidia_cuda and
+# roles/nvidia_dcgm (tasks/install-ubuntu.yml): the apt keyring is rebuilt
+# whenever it is missing or empty, not only when the downloaded key changed.
+#
+# The cases it pins: a first run downloads the key and then fails in gpg, which
+# leaves an empty keyring; or the keyring is deleted later. Every later run
+# finds the key unchanged; if the keyring step only follows that change, apt
+# update fails on every rerun.
+#
+# This replaces the host's apt sources and writes to /usr/share/keyrings, so run
+# it only as root in a throwaway Ubuntu container. It needs ansible-core, gpg
+# and python3-apt, and no network:
+#
+#   docker run --rm --network none -v "$PWD:/src:ro" <image with those> \
+#     ansible-playbook -i localhost, -c local /src/tests/airgap/mirror-keyring.yml
+#
+# Add -e '{"roles_under_test": ["nvidia_dcgm"]}' to run the cases for one role.
+- name: Rebuild the CUDA mirror keyring when it is missing
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    mirror_dir: /srv/airgap-test/mirror
+    fake_gpg_dir: /srv/airgap-test/fake-gpg
+    # The role reads these; package names point at packages already installed
+    # so the install task needs nothing from the empty test repository.
+    nvidia_driver_ubuntu_cuda_repo_gpgkey_url: "file://{{ mirror_dir }}/key.asc"
+    nvidia_driver_ubuntu_cuda_repo_baseurl: "file://{{ mirror_dir }}/repo"
+    cuda_version: apt
+    dcgm_pkg_name: apt
+  tasks:
+    - name: Check that this is a disposable Ubuntu host run as root
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_user_uid == 0
+          - ansible_virtualization_type in ["docker", "container", "podman", "containerd"]
+        fail_msg: "Run this test as root in a throwaway Ubuntu container; it replaces the apt sources."
+
+    # apt update must not try to reach the Ubuntu archive: only the test
+    # repository may decide whether it passes.
+    - name: Disable the image's own apt sources
+      ansible.builtin.shell: |
+        set -e
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+          [ -f "$f" ] && mv "$f" "$f.disabled-by-test"
+        done
+        true
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    # An empty flat repository signed with a fresh key, laid out like the
+    # bundle's apt/<codename>/cuda repository.
+    - name: Build a signed test repository
+      ansible.builtin.shell: |
+        set -euo pipefail
+        export GNUPGHOME="$(mktemp -d)"
+        gpg --batch --quiet --pinentry-mode loopback --passphrase '' --quick-gen-key "airgap test" rsa2048 sign never
+        fpr=$(gpg --batch --with-colons --list-keys | awk -F: '/^fpr:/ {print $10; exit}')
+        mkdir -p "{{ mirror_dir }}/repo"
+        gpg --batch --armor --export "$fpr" > "{{ mirror_dir }}/key.asc"
+        cd "{{ mirror_dir }}/repo"
+        : > Packages
+        { echo "Date: $(date -Ru)"; echo "SHA256:"; printf ' %s 0 Packages\n' "$(sha256sum < Packages | cut -d' ' -f1)"; } > Release
+        gpg --batch --yes --local-user "$fpr" --clearsign -o InRelease Release
+        chmod -R a+rX /srv/airgap-test
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Create the directory for the failing gpg
+      ansible.builtin.file:
+        path: "{{ fake_gpg_dir }}"
+        state: directory
+        mode: "0755"
+
+    # Fails the way gpg --dearmor fails on input it cannot read: exit 2, with
+    # the -o file created empty.
+    - name: Install a gpg that always fails
+      ansible.builtin.copy:
+        dest: "{{ fake_gpg_dir }}/gpg"
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          while [ $# -gt 0 ]; do
+            [ "$1" = -o ] && : > "$2"
+            shift
+          done
+          echo "fake gpg: simulated failure" >&2
+          exit 2
+
+    - name: Run the cases for each role
+      ansible.builtin.include_tasks: mirror-keyring-cases.yml
+      loop: "{{ roles_under_test | default(['nvidia_cuda', 'nvidia_dcgm']) }}"
+      loop_control:
+        loop_var: role_under_test
