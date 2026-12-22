@@ -69,21 +69,47 @@
 # tree, whose Makefile knows what "make install" wrote.
 - name: remove the files listed by the build archive
   shell: |
-    set -o pipefail
+    set -euo pipefail
     # mktemp makes a new root-owned file (mode 0600) that no other user can
     # have created in advance, and the trap removes it however the task ends.
     list=$(mktemp)
     trap 'rm -f "$list"' EXIT
-    grep '^/' {{ slurm_remove_file_list }} > "$list"
+    # awk, not grep: no absolute path in the list is not an error, but a list
+    # that cannot be read still is.
+    awk 'substr($0, 1, 1) == "/"' "$SLURM_REMOVE_FILE_LIST" > "$list"
     # rm without -r cannot delete a directory, even if the list is wrong.
     xargs -r -d '\n' rm -f -- < "$list"
     # Then the directories Slurm owns (every parent of a listed file whose
-    # path names slurm, hwloc or PMIx), deepest first, if they are now empty.
-    awk -F/ '{ p = ""; for (i = 2; i < NF; i++) { p = p "/" $i; print p } }' "$list" \
-      | grep -iE '/slurm|^{{ hwloc_install_prefix }}|^{{ pmix_install_prefix }}' | sort -ru \
-      | xargs -r -d '\n' rmdir --ignore-fail-on-non-empty --
+    # path names slurm, or that is inside the hwloc or PMIx prefix), deepest
+    # first, if they are now empty. The prefixes are compared as literal
+    # strings (ENVIRON, unlike -v, keeps backslashes as they are); an empty
+    # prefix or / matches nothing.
+    awk -F/ '
+      function inside(p, prefix) {
+        sub(/\/+$/, "", prefix)
+        return prefix != "" && (p == prefix || index(p, prefix "/") == 1)
+      }
+      {
+        p = ""
+        for (i = 2; i < NF; i++) {
+          p = p "/" $i
+          if (tolower(p) ~ /\/slurm/ ||
+              inside(p, ENVIRON["HWLOC_PREFIX"]) || inside(p, ENVIRON["PMIX_PREFIX"]))
+            print p
+        }
+      }
+    ' "$list" | LC_ALL=C sort -ru | while IFS= read -r dir; do
+      # Already gone (a repeated run) or a symlink: rmdir would fail.
+      if [ -d "$dir" ] && [ ! -L "$dir" ]; then
+        rmdir --ignore-fail-on-non-empty -- "$dir"
+      fi
+    done
   args:
     executable: /bin/bash
+  environment:
+    SLURM_REMOVE_FILE_LIST: "{{ slurm_remove_file_list }}"
+    HWLOC_PREFIX: "{{ hwloc_install_prefix }}"
+    PMIX_PREFIX: "{{ pmix_install_prefix }}"
   changed_when: true
   when: slurm_remove_manifest.stat.exists
 
