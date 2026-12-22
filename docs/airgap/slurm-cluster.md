@@ -50,9 +50,11 @@ the kernel version the nodes run.
    TARGET_KERNELS="5.15.0-130-generic" UBUNTU_VERSION=22.04 ./scripts/airgap/bundle.sh
    ```
 
+   The bundle is written next to the checkout, in `../deepops-airgap-22.04`.
    Optional settings: `NVIDIA_DRIVER_BRANCH` (580), `CUDA_PACKAGE`
    (`cuda-toolkit-13-0`), `WITH_HPCSDK=1` (adds the HPC SDK, off by default),
-   `OUT_DIR`.
+   `OUT_DIR` (any directory outside the checkout; the checkout is copied into
+   it).
 
    Expected last lines:
 
@@ -68,11 +70,13 @@ the kernel version the nodes run.
    | `not downloaded (wrong name, version or kernel?): linux-headers-...` | The kernel in `TARGET_KERNELS` is not in the Ubuntu archive any more (or is a typo). Update the nodes' kernel or use the exact `uname -r` value. |
    | `docker-ce 5:28.3.3-... not found` | Docker removed that version. Set `DOCKER_VERSION` and the matching kubespray `docker_version`. |
    | `skipped (no candidate): <pkg>` | A dependency name has no installable candidate. Harmless when the run still finishes; the requested packages are checked separately. |
+   | `OUT_DIR (...) is inside the DeepOps checkout` | `OUT_DIR` points into the checkout, which the bundle copies. Set it to a directory outside the checkout. |
 
 3. Pack and move it to the site.
 
    ```bash
-   tar -C "$(dirname deepops-airgap-22.04)" -cf - deepops-airgap-22.04 | pigz > deepops-airgap-22.04.tar.gz
+   cd ..
+   tar -cf - deepops-airgap-22.04 | pigz > deepops-airgap-22.04.tar.gz
    sha256sum deepops-airgap-22.04.tar.gz
    ```
 

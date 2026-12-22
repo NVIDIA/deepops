@@ -6,7 +6,8 @@
 #   TARGET_KERNELS="$(ssh node1 uname -r)" UBUNTU_VERSION=22.04 \
 #       ./scripts/airgap/bundle.sh
 #
-# Output: OUT_DIR (default ./deepops-airgap-<ubuntu>) containing
+# Output: OUT_DIR (default deepops-airgap-<ubuntu> next to this checkout; it
+# must be outside the checkout, which is copied into it) containing
 #   deepops/        this repository with Galaxy content and kubespray vendored
 #   mirror/         apt repositories, source tarballs (served by serve.sh)
 #   images/         container image archives and images.txt
@@ -20,7 +21,8 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 UBUNTU_VERSION="${UBUNTU_VERSION:-22.04}"
 TARGET_KERNELS="${TARGET_KERNELS:-}"
-OUT_DIR="${OUT_DIR:-${PWD}/deepops-airgap-${UBUNTU_VERSION}}"
+# Outside ROOT_DIR: the bundle holds a copy of ROOT_DIR (see the guard below).
+OUT_DIR="${OUT_DIR:-$(dirname "${ROOT_DIR}")/deepops-airgap-${UBUNTU_VERSION}}"
 NVIDIA_DRIVER_BRANCH="${NVIDIA_DRIVER_BRANCH:-580}"
 CUDA_PACKAGE="${CUDA_PACKAGE:-cuda-toolkit-13-0}"     # becomes cuda_version
 DCGM_PACKAGE="${DCGM_PACKAGE:-datacenter-gpu-manager}" # roles/nvidia_dcgm dcgm_pkg_name
@@ -48,6 +50,23 @@ case "${UBUNTU_VERSION}" in
     *) die "UBUNTU_VERSION must be 22.04 or 24.04 (got ${UBUNTU_VERSION})" ;;
 esac
 [ -n "${TARGET_KERNELS}" ] || die "set TARGET_KERNELS to 'uname -r' of the target nodes (space separated); linux-headers and linux-tools must match the running kernel"
+
+# abspath PATH: absolute path with symlinks resolved; PATH need not exist yet.
+abspath() {
+    local p=$1 rest=""
+    [[ "${p}" == /* ]] || p="${PWD}/${p}"
+    while [ ! -d "${p}" ]; do rest="/$(basename "${p}")${rest}"; p=$(dirname "${p}"); done
+    echo "$(cd "${p}" && pwd -P)${rest}"
+}
+# inside PATH DIR: true when PATH is DIR or below it
+inside() { [ "${1}" = "${2}" ] || [[ "${1}" == "${2%/}/"* ]]; }
+# Step 1 copies ROOT_DIR to OUT_DIR/deepops, and RESUME=1 deletes that copy
+# first. An OUT_DIR inside ROOT_DIR makes cp copy a directory into itself; a
+# checkout at OUT_DIR/deepops would be deleted.
+OUT_DIR=$(abspath "${OUT_DIR}")
+ROOT_REAL=$(cd "${ROOT_DIR}" && pwd -P)
+inside "${OUT_DIR}" "${ROOT_REAL}" && die "OUT_DIR (${OUT_DIR}) is inside the DeepOps checkout ${ROOT_REAL}; set OUT_DIR to a directory outside it"
+inside "${ROOT_REAL}" "${OUT_DIR}/deepops" && die "the DeepOps checkout ${ROOT_REAL} is OUT_DIR/deepops, which the bundle overwrites; set OUT_DIR to another directory"
 for c in docker git curl gpg; do command -v "${c}" >/dev/null || die "'${c}' is required on the bundle host"; done
 docker info >/dev/null 2>&1 || die "docker is not running or not usable by this user"
 if [ -e "${OUT_DIR}" ]; then
