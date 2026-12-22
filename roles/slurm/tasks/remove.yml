@@ -28,6 +28,25 @@
     slurm_remove_file_list: "{{ slurm_build_manifest | default(slurm_build_dir ~ '/installed-files.txt') }}"
     slurm_remove_stage_dir: "{{ slurm_build_stage_dir | default(deepops_dir ~ '/build/stage') }}"
 
+# These are deleted recursively further down. An empty value, a relative path
+# or / would take much more than Slurm with it, so stop before changing
+# anything.
+- name: check the directories that are removed recursively
+  assert:
+    that: item | string | regex_replace('/+$', '') is match('/.')
+    fail_msg: >-
+      Refusing to remove "{{ item }}": set it to an absolute path below /.
+    quiet: true
+  loop:
+    - "{{ slurm_build_dir }}"
+    - "{{ pmix_build_dir }}"
+    - "{{ hwloc_build_dir }}"
+    - "{{ slurm_remove_stage_dir }}"
+    - "{{ pmix_install_prefix }}"
+    - "{{ hwloc_install_prefix }}"
+    - "{{ slurm_config_dir }}"
+    - "{{ slurm_user_home }}"
+
 - name: gather service facts
   service_facts:
 
