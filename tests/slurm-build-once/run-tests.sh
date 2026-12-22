@@ -1,0 +1,268 @@
+#!/usr/bin/env bash
+# Failure and recovery tests for slurm_build_once.
+#
+# The slurm role is excluded from the molecule CI because it needs systemd,
+# and a real hwloc/PMIx/Slurm build takes far too long for a regression test.
+# These cases run the role's own build-once task files with ansible-playbook
+# on stand-in hosts that all use the local connection. A fake make "installs"
+# the files listed in fake-make.conf, and every install path points into a
+# scratch tree, so the tests need neither root nor network and touch nothing
+# outside that tree.
+#
+# Usage: tests/slurm-build-once/run-tests.sh [case ...]
+# DEEPOPS_TEST_ROOT runs the cases against another checkout's roles/.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+repo="${DEEPOPS_TEST_ROOT:-$(cd "$here/../.." && pwd)}"
+passed=0
+failed=0
+case_failed=0
+
+# ---------------------------------------------------------------- helpers
+
+check() {
+  local what=$1
+  shift
+  if "$@"; then
+    printf '    ok    %s\n' "$what"
+  else
+    printf '    FAIL  %s\n' "$what"
+    case_failed=1
+  fi
+}
+
+contains() { grep -qF -- "$2" "$1"; }
+missing() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
+same_file() { cmp -s "$1" "$2"; }
+leftovers() { find "$W/tmp" -maxdepth 1 -name 'deepops-slurm-*' | grep -q .; }
+no_leftovers() { ! leftovers; }
+
+# Host lines for the inventory, one "name: {vars}" per argument.
+hosts=()
+
+new_work() {
+  W=$(mktemp -d "${TMPDIR:-/tmp}/slurm-build-once.XXXXXX")
+  W=$(cd "$W" && pwd -P)
+  R=$W/root
+  P=$R/usr/local
+  mkdir -p "$W/bin" "$W/tmp" "$W/fetch" "$W/builder/stage" "$R/usr/lib" \
+    "$W/stub/facts/tasks" "$W/stub/rsyslog_client/tasks"
+  # A merged-/usr style directory symlink that unpacking must keep.
+  ln -s usr/lib "$R/lib"
+  # The slurm role depends on these two; they have nothing to do here.
+  echo '--- []' > "$W/stub/facts/tasks/main.yml"
+  echo '--- []' > "$W/stub/rsyslog_client/tasks/main.yml"
+
+  ln -s "$here/fake-make" "$W/bin/make"
+  printf '#!/bin/sh\nexit 0\n' > "$W/bin/ldconfig"
+  chmod +x "$W/bin/ldconfig"
+  # The role needs GNU tar (macOS ships bsdtar as tar, GNU tar as gtar).
+  # ansible's unarchive prefers gtar, so both names lead to GNU tar here.
+  local gnu_tar
+  gnu_tar=$(command -v gtar || command -v tar)
+  if [ "$(id -u)" -ne 0 ]; then
+    export REAL_GTAR=$gnu_tar TEST_WORK=$W
+    ln -s "$here/tar-nonroot" "$W/bin/gtar"
+  else
+    ln -s "$gnu_tar" "$W/bin/gtar"
+  fi
+  ln -s gtar "$W/bin/tar"
+
+  local b=$R/opt/deepops/build
+  mkdir -p "$b/slurm/etc" "$b/hwloc" "$b/pmix"
+  for unit in slurmd slurmctld slurmdbd; do
+    echo "[Unit] $unit" > "$b/slurm/etc/$unit.service"
+  done
+  {
+    for f in sbin/slurmd sbin/slurmstepd sbin/slurmctld sbin/slurmdbd bin/srun bin/sbatch \
+      bin/scontrol bin/sinfo bin/squeue lib/libslurm.so; do
+      echo "install $P/$f"
+    done
+    for p in auth_munge accounting_storage_slurmdbd gres_gpu jobacct_gather_cgroup proctrack_cgroup \
+      sched_backfill select_cons_tres task_affinity task_cgroup mpi_pmix gpu_nvml; do
+      echo "install $P/lib/slurm/$p.so"
+    done
+    echo "install-contrib $P/bin/seff"
+    echo "pam_slurm_adopt:install $R/lib/security/pam_slurm_adopt.so"
+  } > "$b/slurm/fake-make.conf"
+  printf 'install %s\n' "$R/opt/deepops/hwloc/bin/hwloc-info" "$R/opt/deepops/hwloc/lib/libhwloc.so" \
+    > "$b/hwloc/fake-make.conf"
+  printf 'install %s\n' "$R/opt/deepops/pmix/include/pmix_version.h" "$R/opt/deepops/pmix/lib/libpmix.so" \
+    > "$b/pmix/fake-make.conf"
+
+  # What node1 has installed before the run.
+  mkdir -p "$P/lib/slurm" "$P/sbin"
+  echo previous > "$P/lib/slurm/previous_plugin.so"
+  echo previous > "$P/sbin/slurmd"
+
+  cat > "$W/ansible.cfg" <<EOF
+[defaults]
+inventory = $W/inventory.yml
+roles_path = $W/stub:$repo/roles
+host_key_checking = False
+retry_files_enabled = False
+deprecation_warnings = False
+interpreter_python = auto_silent
+local_tmp = $W/ansible-local
+remote_tmp = $W/ansible-remote
+stdout_callback = ansible.builtin.default
+EOF
+  hosts=("builder: {}" "node1: {}")
+}
+
+write_inventory() {
+  {
+    cat <<EOF
+all:
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    ansible_distribution: Ubuntu
+    ansible_os_family: Debian
+    ansible_distribution_version: "24.04"
+    ansible_architecture: x86_64
+    test_work: $W
+    slurm_build_once: true
+    slurm_build_host: builder
+    slurm_autodetect_nvml: true
+    slurm_cuda_prefix: $W/cuda
+    deepops_dir: $R/opt/deepops
+    slurm_install_prefix: $P
+    hwloc_install_prefix: $R/opt/deepops/hwloc
+    pmix_install_prefix: $R/opt/deepops/pmix
+    slurm_build_dir: $R/opt/deepops/build/slurm
+    hwloc_build_dir: $R/opt/deepops/build/hwloc
+    pmix_build_dir: $R/opt/deepops/build/pmix
+    slurm_build_stage_dir: $W/builder/stage
+    slurm_build_archive: $W/builder/slurm-build.tar.gz
+    slurm_build_fetch_dir: $W/fetch
+    slurm_build_symlink_guard: [$R/lib]
+    is_compute: false
+    is_controller: false
+  hosts:
+EOF
+    local h
+    for h in "${hosts[@]}"; do
+      echo "    $h"
+    done
+  } > "$W/inventory.yml"
+}
+
+# play [ansible-playbook args...]: run the test playbook; the log is $W/log.
+play() {
+  write_inventory
+  mkdir -p "$W/cuda/include" && touch "$W/cuda/include/nvml.h"
+  # The slurm_pam_lib_dir of the role's vars/ files takes precedence over
+  # inventory variables, so it goes in as an extra variable.
+  ( cd "$W" && PATH="$W/bin:$PATH" TMPDIR="$W/tmp" ANSIBLE_CONFIG="$W/ansible.cfg" \
+      ansible-playbook "$here/playbook.yml" -e "slurm_pam_lib_dir=$R/lib/security" "$@" ) \
+    > "$W/log" 2>&1
+  rc=$?
+}
+
+stage() { play -e test_stage=true "$@"; }
+stage_slurm() { stage -e '{"test_stage_components": ["slurm"]}'; }
+
+run_case() {
+  local name=$1
+  case_failed=0
+  echo "$name"
+  new_work
+  "case_$name"
+  if [ "$case_failed" -eq 0 ]; then
+    passed=$((passed + 1))
+    rm -rf "$W"
+  else
+    failed=$((failed + 1))
+    echo "    log: $W/log"
+    grep -E 'fatal:|ERROR' "$W/log" | cut -c1-400 | sed 's/^/    | /' | head -10
+  fi
+}
+
+# ---------------------------------------------------------------- staging
+
+case_stage_publishes_complete_stage() {
+  stage
+  check "the staging run succeeds" [ "$rc" -eq 0 ]
+  check "slurmd is staged" [ -f "$W/builder/stage/slurm$P/sbin/slurmd" ]
+  check "the units are staged" [ -f "$W/builder/stage/slurm$R/opt/deepops/build/slurm/etc/slurmd.service" ]
+  check "hwloc is staged" [ -f "$W/builder/stage/hwloc$R/opt/deepops/hwloc/bin/hwloc-info" ]
+  check "no unfinished stage is left" missing "$W/builder/stage/slurm.new"
+}
+
+# A previous run published a stage and packed an archive from it.
+previous_stage() {
+  stage
+  echo previous-stage > "$W/builder/stage/slurm/previous"
+  echo previous-archive > "$W/builder/slurm-build.tar.gz"
+  cp "$W/builder/slurm-build.tar.gz" "$W/previous-archive"
+}
+
+case_failed_install_keeps_previous_stage() {
+  previous_stage
+  FAKE_MAKE_FAIL=install-contrib stage_slurm
+  check "the staging run fails" [ "$rc" -ne 0 ]
+  check "the previous stage is still published" [ -f "$W/builder/stage/slurm/previous" ]
+  check "the previous archive is untouched" same_file "$W/builder/slurm-build.tar.gz" "$W/previous-archive"
+  check "the partial stage is removed" missing "$W/builder/stage/slurm.new"
+}
+
+case_incomplete_install_keeps_previous_stage() {
+  previous_stage
+  # make exits 0 but pam_slurm_adopt was never installed.
+  FAKE_MAKE_SKIP=pam_slurm_adopt:install stage_slurm
+  check "the staging run fails" [ "$rc" -ne 0 ]
+  check "the missing file is named" contains "$W/log" "not installed: $R/lib/security/pam_slurm_adopt.so"
+  check "the previous stage is still published" [ -f "$W/builder/stage/slurm/previous" ]
+  check "the previous archive is untouched" same_file "$W/builder/slurm-build.tar.gz" "$W/previous-archive"
+}
+
+case_new_stage_drops_the_old_archive() {
+  previous_stage
+  stage_slurm
+  check "the staging run succeeds" [ "$rc" -eq 0 ]
+  check "the archive packed from the old stage is removed" missing "$W/builder/slurm-build.tar.gz"
+}
+
+# ---------------------------------------------------------------- unpacking
+
+case_complete_archive_replaces_install() {
+  stage
+  play -e test_distribute=true -e '{"test_needs_archive": ["node1"]}'
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "the previous plugins are removed" missing "$P/lib/slurm/previous_plugin.so"
+  check "slurmd comes from the build" contains "$P/sbin/slurmd" "install"
+  check "the units arrived" [ -f "$R/opt/deepops/build/slurm/etc/slurmd.service" ]
+  check "the directory symlink is kept" [ -L "$R/lib" ]
+  check "the PAM module went through the symlink" [ -f "$R/usr/lib/security/pam_slurm_adopt.so" ]
+  check "no private copy of the archive is left" no_leftovers
+}
+
+case_incomplete_archive_keeps_install() {
+  stage
+  # An archive that lacks a plugin, as from a stage published without checks.
+  rm "$W/builder/stage/slurm$P/lib/slurm/select_cons_tres.so"
+  play -e test_distribute=true -e '{"test_needs_archive": ["node1"]}'
+  check "the run fails" [ "$rc" -ne 0 ]
+  check "the missing plugin is named" contains "$W/log" "select_cons_tres.so"
+  check "the previous plugins are kept" [ -f "$P/lib/slurm/previous_plugin.so" ]
+  check "the previous slurmd is kept" contains "$P/sbin/slurmd" previous
+  check "no private copy of the archive is left" no_leftovers
+}
+
+# ---------------------------------------------------------------- main
+
+all_cases=$(declare -F | awk '{print $3}' | sed -n 's/^case_//p')
+cases=("$@")
+if [ ${#cases[@]} -eq 0 ]; then
+  while IFS= read -r c; do cases+=("$c"); done <<< "$all_cases"
+fi
+
+for c in "${cases[@]}"; do
+  run_case "$c"
+done
+
+echo
+echo "$passed passed, $failed failed"
+[ "$failed" -eq 0 ]

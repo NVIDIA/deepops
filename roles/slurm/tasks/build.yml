@@ -83,8 +83,8 @@
 
 - name: check the staged slurm build
   stat:
-    # The units are copied last, so a stage made before they were shipped is
-    # rebuilt.
+    # build-stage.yml publishes a stage only when it is complete, units
+    # included.
     path: "{{ slurm_build_stage_dir }}/slurm{{ slurm_build_dir }}/etc/slurmd.service"
   register: slurm_staged
   when: slurm_build_once and slurm_is_build_host
@@ -290,17 +290,9 @@
     - restart slurmctld
 
 - name: install slurm into the staging directory for the other hosts
-  shell: |
-    rm -rf {{ slurm_build_stage_dir }}/slurm
-    make install DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
-    make install-contrib DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
-    make -C contribs/pam_slurm_adopt install DESTDIR={{ slurm_build_stage_dir }}/slurm >> build.log 2>&1
-    # service-files.yml copies the systemd units from the build tree, which
-    # the other hosts do not have. Ship them at the same path.
-    mkdir -p {{ slurm_build_stage_dir }}/slurm{{ slurm_build_dir }}/etc
-    cp etc/*.service {{ slurm_build_stage_dir }}/slurm{{ slurm_build_dir }}/etc/
-  args:
-    chdir: "{{ slurm_build_dir }}"
+  include_tasks: build-stage.yml
+  vars:
+    slurm_stage_component: slurm
   when: slurm_build and slurm_build_once
 
 - name: copy the build to the other hosts

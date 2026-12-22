@@ -1,0 +1,51 @@
+---
+# slurm_build_once: install one component into the staging directory with
+# DESTDIR, for build-once.yml to pack and send to the other hosts.
+#
+# The stage is assembled next to the published one and replaces it only when
+# every install step succeeded and every file listed for the component in
+# slurm_build_required_files is present. A failed or partial install leaves
+# the published stage, and the archive packed from it, as they were.
+# Publishing a new stage removes the archive, so build-once.yml packs it again.
+#
+# Input: slurm_stage_component (hwloc, pmix or slurm).
+
+- name: "install {{ slurm_stage_component }} into the staging directory for the other hosts"
+  vars:
+    slurm_stage_chdir:
+      hwloc: "{{ hwloc_build_dir }}"
+      pmix: "{{ pmix_build_dir }}"
+      slurm: "{{ slurm_build_dir }}"
+    slurm_stage_steps:
+      hwloc:
+        - make install DESTDIR="$new"
+      pmix:
+        - make install DESTDIR="$new"
+      slurm:
+        - make install DESTDIR="$new"
+        - make install-contrib DESTDIR="$new"
+        - make -C contribs/pam_slurm_adopt install DESTDIR="$new"
+        # service-files.yml copies the systemd units from the build tree,
+        # which the other hosts do not have. Ship them at the same path.
+        - mkdir -p "$new"{{ slurm_build_dir | quote }}/etc
+        - cp etc/*.service "$new"{{ slurm_build_dir | quote }}/etc/
+  shell: |
+    set -eu
+    stage={{ (slurm_build_stage_dir ~ '/' ~ slurm_stage_component) | quote }}
+    new="$stage.new"
+    trap 'rm -rf "$new"' EXIT
+    rm -rf "$new" "$stage.old"
+    {% for step in slurm_stage_steps[slurm_stage_component] %}
+    {{ step }} >> build.log 2>&1
+    {% endfor %}
+    missing=0
+    {% for path in slurm_build_required_files[slurm_stage_component] %}
+    [ -e "$new"{{ path | quote }} ] || { echo {{ ('not installed: ' ~ path) | quote }} >&2; missing=1; }
+    {% endfor %}
+    [ "$missing" -eq 0 ]
+    if [ -e "$stage" ]; then mv "$stage" "$stage.old"; fi
+    mv "$new" "$stage"
+    rm -rf "$stage.old" {{ slurm_build_archive | quote }}
+  args:
+    chdir: "{{ slurm_stage_chdir[slurm_stage_component] }}"
+  changed_when: true

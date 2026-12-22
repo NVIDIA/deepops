@@ -28,6 +28,32 @@ slurm_build_stage_dir: "{{ deepops_dir }}/build/stage"
 slurm_build_archive: "{{ deepops_dir }}/build/slurm-{{ slurm_version }}-hwloc-{{ hwloc_version }}-pmix-{{ pmix_version }}.tar.gz"
 # Directory on the Ansible controller that holds the archive while it is copied.
 slurm_build_fetch_dir: /tmp/deepops-slurm-build
+# Files a complete build must contain, by component. With slurm_build_once the
+# build host publishes a stage only when all of its files are there, and the
+# other hosts check the archive for them before they remove their old plugins.
+# The plugins are the ones templates/etc/slurm/slurm.conf selects; add to the
+# lists if your slurm.conf selects others.
+slurm_build_required_programs:
+  [sbin/slurmd, sbin/slurmstepd, sbin/slurmctld, sbin/slurmdbd, bin/srun, bin/sbatch, bin/scontrol, bin/sinfo, bin/squeue]
+slurm_build_required_plugins:
+  [auth_munge, accounting_storage_slurmdbd, gres_gpu, jobacct_gather_cgroup, proctrack_cgroup,
+   sched_backfill, select_cons_tres, task_affinity, task_cgroup]
+slurm_build_required_files:
+  hwloc: >-
+    {{ [hwloc_install_prefix ~ '/bin/hwloc-info', hwloc_install_prefix ~ '/lib/libhwloc.so']
+       if slurm_include_hwloc | bool else [] }}
+  pmix: >-
+    {{ [pmix_install_prefix ~ '/include/pmix_version.h', pmix_install_prefix ~ '/lib/libpmix.so']
+       if slurm_include_pmix | bool else [] }}
+  slurm: >-
+    {{ slurm_build_required_programs | map('regex_replace', '^', slurm_install_prefix ~ '/') | list
+       + (slurm_build_required_plugins
+          + (['mpi_pmix'] if slurm_include_pmix | bool else [])
+          + (['gpu_nvml'] if slurm_autodetect_nvml | bool else [])
+          + (['job_submit_lua'] if slurm_build_lua | bool else []))
+         | map('regex_replace', '^', slurm_install_prefix ~ '/lib/slurm/') | map('regex_replace', '$', '.so') | list
+       + [slurm_pam_lib_dir ~ '/pam_slurm_adopt.so']
+       + ['slurmd', 'slurmctld', 'slurmdbd'] | map('regex_replace', '^', slurm_build_dir ~ '/etc/') | map('regex_replace', '$', '.service') | list }}
 # Top-level paths that must stay symlinks after the build archive is unpacked.
 slurm_build_symlink_guard: [/bin, /sbin, /lib, /lib32, /lib64, /libx32]
 # Build Slurm with Lua support, which Lua plugins such as job_submit/lua and

@@ -1,6 +1,9 @@
 ---
-# slurm_build_once: the build host packs what it built (staged with DESTDIR)
-# into one archive; the other hosts unpack it instead of compiling.
+# slurm_build_once: the build host packs what it built (staged with DESTDIR by
+# build-stage.yml) into one archive; the other hosts unpack it instead of
+# compiling. A host checks the archive for every file in
+# slurm_build_required_files before it removes anything of its old
+# installation.
 
 - name: make the staging directories
   file:
@@ -16,16 +19,20 @@
   register: slurm_build_archive_stat
   when: slurm_is_build_host
 
+# build-stage.yml removes the archive whenever it publishes a new stage, so an
+# existing archive was packed from the current stages.
 - name: pack the build for the other hosts
-  shell: >-
-    tar -czf {{ slurm_build_archive }}.tmp
-    -C {{ slurm_build_stage_dir }}/hwloc .
-    -C {{ slurm_build_stage_dir }}/pmix .
-    -C {{ slurm_build_stage_dir }}/slurm .
-    && mv {{ slurm_build_archive }}.tmp {{ slurm_build_archive }}
-  when:
-    - slurm_is_build_host
-    - hwloc_build | default(false) or pmix_build | default(false) or slurm_build or not slurm_build_archive_stat.stat.exists
+  shell: |
+    set -eu
+    archive={{ slurm_build_archive | quote }}
+    trap 'rm -f "$archive.tmp"' EXIT
+    tar -czf "$archive.tmp" \
+      -C {{ (slurm_build_stage_dir ~ '/hwloc') | quote }} . \
+      -C {{ (slurm_build_stage_dir ~ '/pmix') | quote }} . \
+      -C {{ (slurm_build_stage_dir ~ '/slurm') | quote }} .
+    mv "$archive.tmp" "$archive"
+  changed_when: true
+  when: slurm_is_build_host and not slurm_build_archive_stat.stat.exists
 
 - name: fetch the build archive to the controller
   fetch:
@@ -34,65 +41,98 @@
     flat: yes
   when: slurm_is_build_host
 
-# Same as the build path does before "make install": drop plugins of the old version.
-- name: remove old slurm plugin dir before unpacking
-  file:
-    path: "{{ slurm_install_prefix }}/lib/slurm"
-    state: absent
-  when: not slurm_is_build_host and slurm_install_from_build_host
-
-- name: record the top-level directory symlinks before unpacking
-  stat:
-    path: "{{ item }}"
-  loop: "{{ slurm_build_symlink_guard }}"
-  register: slurm_build_links_before
-  when: not slurm_is_build_host and slurm_install_from_build_host
-
 - name: install the build host's hwloc, PMIx and Slurm
-  unarchive:
-    src: "{{ slurm_build_fetch_dir }}/{{ slurm_build_archive | basename }}"
-    dest: /
-    extra_opts:
-      - --no-overwrite-dir
-      # Follow existing directory symlinks (/lib -> usr/lib on merged-/usr
-      # systems). Without this, tar replaces /lib with a real directory that
-      # only holds the PAM modules, and the node fails to boot.
-      - --keep-directory-symlink
-  register: slurm_build_unpacked
   when: not slurm_is_build_host and slurm_install_from_build_host
-  notify:
-    - restart slurmd
-    - restart slurmdbd
-    - restart slurmctld
+  block:
+    - name: make a private directory for the build archive
+      tempfile:
+        state: directory
+        prefix: deepops-slurm-unpack.
+      register: slurm_build_unpack_dir
 
-- name: record the top-level directory symlinks after unpacking
-  stat:
-    path: "{{ item }}"
-  loop: "{{ slurm_build_symlink_guard }}"
-  register: slurm_build_links_after
-  when: not slurm_is_build_host and slurm_install_from_build_host
+    - name: copy the build archive to this host
+      copy:
+        src: "{{ slurm_build_fetch_dir }}/{{ slurm_build_archive | basename }}"
+        dest: "{{ slurm_build_unpack_dir.path }}/{{ slurm_build_archive | basename }}"
+        mode: "0600"
 
-- name: check that unpacking kept the directory symlinks
-  assert:
-    that:
-      - item.1.stat.islnk | default(false)
-    fail_msg: >-
-      {{ item.0.item }} was a symlink before unpacking and is not any more.
-      The node will not boot until it is restored.
-    quiet: true
-  loop: "{{ slurm_build_links_before.results | zip(slurm_build_links_after.results) | list }}"
-  loop_control:
-    label: "{{ item.0.item }}"
-  when:
-    - not slurm_is_build_host and slurm_install_from_build_host
-    - item.0.stat.islnk | default(false)
+    - name: list the build archive  # noqa command-instead-of-module
+      command: tar -tzf {{ (slurm_build_unpack_dir.path ~ '/' ~ slurm_build_archive | basename) | quote }}
+      register: slurm_build_archive_members
+      changed_when: false
 
-- name: check that the build archive carried the systemd units
-  stat:
-    path: "{{ slurm_build_dir }}/etc/slurmd.service"
-  register: slurm_build_unit
-  failed_when: not slurm_build_unit.stat.exists
-  when: not slurm_is_build_host and slurm_install_from_build_host
+    - name: check that the build archive is complete before replacing anything
+      assert:
+        that: slurm_build_archive_missing | length == 0
+        fail_msg: >-
+          The build archive lacks {{ slurm_build_archive_missing | join(', ') }}.
+          The Slurm installed on {{ inventory_hostname }} was left as it is.
+        quiet: true
+      vars:
+        slurm_build_archive_missing: >-
+          {{ (slurm_build_required_files.hwloc + slurm_build_required_files.pmix + slurm_build_required_files.slurm)
+             | map('regex_replace', '^/*', './') | difference(slurm_build_archive_members.stdout_lines) }}
+
+    # Same as the build path does before "make install": drop plugins of the old version.
+    - name: remove old slurm plugin dir before unpacking
+      file:
+        path: "{{ slurm_install_prefix }}/lib/slurm"
+        state: absent
+
+    - name: record the top-level directory symlinks before unpacking
+      stat:
+        path: "{{ item }}"
+      loop: "{{ slurm_build_symlink_guard }}"
+      register: slurm_build_links_before
+
+    - name: unpack the build archive
+      unarchive:
+        src: "{{ slurm_build_unpack_dir.path }}/{{ slurm_build_archive | basename }}"
+        remote_src: true
+        dest: /
+        extra_opts:
+          - --no-overwrite-dir
+          # Follow existing directory symlinks (/lib -> usr/lib on merged-/usr
+          # systems). Without this, tar replaces /lib with a real directory that
+          # only holds the PAM modules, and the node fails to boot.
+          - --keep-directory-symlink
+      register: slurm_build_unpacked
+      notify:
+        - restart slurmd
+        - restart slurmdbd
+        - restart slurmctld
+
+    - name: record the top-level directory symlinks after unpacking
+      stat:
+        path: "{{ item }}"
+      loop: "{{ slurm_build_symlink_guard }}"
+      register: slurm_build_links_after
+
+    - name: check that unpacking kept the directory symlinks
+      assert:
+        that:
+          - item.1.stat.islnk | default(false)
+        fail_msg: >-
+          {{ item.0.item }} was a symlink before unpacking and is not any more.
+          The node will not boot until it is restored.
+        quiet: true
+      loop: "{{ slurm_build_links_before.results | zip(slurm_build_links_after.results) | list }}"
+      loop_control:
+        label: "{{ item.0.item }}"
+      when: item.0.stat.islnk | default(false)
+
+    - name: check that the build archive carried the systemd units
+      stat:
+        path: "{{ slurm_build_dir }}/etc/slurmd.service"
+      register: slurm_build_unit
+      failed_when: not slurm_build_unit.stat.exists
+
+  always:
+    - name: remove the private directory for the build archive
+      file:
+        path: "{{ slurm_build_unpack_dir.path }}"
+        state: absent
+      when: slurm_build_unpack_dir.path is defined
 
 - name: update ld cache after unpacking
   command: ldconfig
