@@ -13,9 +13,11 @@
     - nvidia_fabric_manager_nvlink5 | bool
     - not (nvidia_driver_ubuntu_use_open_kernel_modules | default(false) | bool)
 
-# Read-only, so it runs in check mode too: the packages depend on it.
-- name: read the installed driver version
-  shell: "cat {{ nvidia_fabric_manager_driver_version_file }} 2>/dev/null || modinfo -F version nvidia"
+# The version of the loaded module, not of the module on disk: Fabric Manager
+# refuses to start against a driver of another version. Read-only, so it runs
+# in check mode too: the packages depend on it.
+- name: read the loaded driver version
+  command: "cat {{ nvidia_fabric_manager_driver_version_file }}"
   register: nvidia_fabric_manager_driver_version
   changed_when: false
   failed_when: false
@@ -28,11 +30,22 @@
 - name: fail when the driver version is unknown
   fail:
     msg: >-
-      Could not read the NVIDIA driver version (got "{{ nvidia_fabric_manager_driver }}").
-      Install and load the driver before Fabric Manager.
+      Could not read the NVIDIA driver version of the loaded module from
+      {{ nvidia_fabric_manager_driver_version_file }} (got "{{ nvidia_fabric_manager_driver }}").
+      Install and load the driver (reboot after installing it) before Fabric Manager.
   when:
     - nvidia_fabric_manager_driver is not match('^[0-9]+[.][0-9]+([.][0-9]+)?$')
     - not (ansible_check_mode and nvidia_fabric_manager_driver == '')
+
+- name: fail on driver branches with a standalone Fabric Manager
+  fail:
+    msg: >-
+      Driver {{ nvidia_fabric_manager_driver }} is loaded. From driver branch 620
+      on, Fabric Manager has its own version and is not matched to the driver;
+      this role installs the driver-matched packages of earlier branches only.
+  when:
+    - nvidia_fabric_manager_driver != ''
+    - (nvidia_fabric_manager_driver.split('.')[0] | int) >= 620
 
 # In a dry run on a new host the driver install earlier in the same run only
 # reports what it would do, so there is no driver yet to match packages to.

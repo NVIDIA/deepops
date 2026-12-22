@@ -87,7 +87,7 @@ host 580.95.05; FAKE_SMI=not-started run --check
 [ "$(cat "$STATE/dpkg.json")" = "{}" ] && [ ! -e "$STATE/service.json" ] && pass "dry run changes nothing" || bad "dry run changes nothing"
 
 host 580.95.05; FAKE_SMI=not-started run --check -e nvidia_fabric_manager_nvlink5=true
-[ $rc -eq 0 ] && grep -q "^apt nvlsm libnvsdm=580\.95\.05" "$STATE/calls.log" && pass "NVLink 5 dry run asks for libnvsdm of the loaded driver" || bad "NVLink 5 dry run libnvsdm version (rc=$rc): $(grep libnvsdm "$STATE/calls.log")"
+[ $rc -eq 0 ] && grep -qE "libnvsdm=580\.95\.05-1ubuntu1( |$)" "$STATE/calls.log" && pass "NVLink 5 dry run asks for libnvsdm of the loaded driver" || bad "NVLink 5 dry run libnvsdm version (rc=$rc): $(grep libnvsdm "$STATE/calls.log")"
 
 converged; FAKE_SMI=all-ready run --check
 [ $rc -eq 0 ] && has "NVSwitch fabric is ready" && [ "$(count nvidia-smi)" = "1" ] && pass "dry run on a converged host checks the fabric" || bad "dry run on a converged host checks the fabric (rc=$rc, probes=$(count nvidia-smi))"
@@ -106,6 +106,48 @@ host "not-a-version"; run
 
 host -; run
 [ $rc -ne 0 ] && has "Could not read the NVIDIA driver version" && pass "a real run without a driver is refused" || bad "a real run without a driver is refused (rc=$rc)"
+
+echo "# package versions: the full version of the loaded driver, nothing else"
+installed_version() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], "-"))' "$STATE/dpkg.json" "$1"; }
+changed() { printf '%s' "$out" | awk '/PLAY RECAP/{f=1} f && /localhost/' | grep -o 'changed=[0-9]*' | cut -d= -f2; }
+
+host 580.95.05; FAKE_SMI=all-ready run
+[ $rc -eq 0 ] && [ "$(installed_version nvidia-fabricmanager-580)" = "580.95.05-0ubuntu0.24.04.1" ] && [ "$(installed_version libnvidia-nscq-580)" = "580.95.05-0ubuntu0.24.04.1" ] && pass "installs the loaded driver's version, not the newer candidate" || bad "installs the loaded driver's version (rc=$rc, fm=$(installed_version nvidia-fabricmanager-580), nscq=$(installed_version libnvidia-nscq-580))"
+
+host 580.95.05; FAKE_SMI=all-ready run --check
+grep -q "nvidia-fabricmanager-580=580.95.05-0ubuntu0.24.04.1 libnvidia-nscq-580=580.95.05-0ubuntu0.24.04.1 check=True" "$STATE/calls.log" && pass "dry run shows the exact versions it would install" || bad "dry run exact versions: $(grep '^apt' "$STATE/calls.log")"
+
+converged; FAKE_SMI=all-ready run
+[ $rc -eq 0 ] && [ "$(changed)" = "0" ] && pass "rerun with the matching packages installed changes nothing" || bad "converged rerun (rc=$rc, changed=$(changed))"
+
+converged; printf '%s' '{"nvidia-fabricmanager-580": ["580.196.07-0ubuntu0.24.04.1"], "libnvidia-nscq-580": ["580.196.07-0ubuntu0.24.04.1"]}' > "$STATE/repo.json"; FAKE_SMI=all-ready run
+[ $rc -eq 0 ] && [ "$(changed)" = "0" ] && [ "$(installed_version nvidia-fabricmanager-580)" = "580.95.05-0ubuntu0.24.04.1" ] && pass "rerun keeps matching packages the repository no longer offers" || bad "rerun after the repository moved on (rc=$rc, changed=$(changed), fm=$(installed_version nvidia-fabricmanager-580))"
+
+host 580.95.05; printf '%s' '{"nvidia-fabricmanager-580": ["580.196.07-0ubuntu0.24.04.1"], "libnvidia-nscq-580": ["580.196.07-0ubuntu0.24.04.1"]}' > "$STATE/repo.json"; FAKE_SMI=all-ready run
+[ $rc -ne 0 ] && has "no nvidia-fabricmanager-580 or nvidia-fabricmanager package matches driver 580.95.05" && pass "no matching version fails" || bad "no matching version fails (rc=$rc)"
+[ "$(count systemd)" = "0" ] && [ "$(cat "$STATE/dpkg.json")" = "{}" ] && pass "no matching version fails before installing or starting anything" || bad "no matching version: nothing installed or started (systemd=$(count systemd))"
+
+host 580.95.05; printf '%s' '{"nvidia-fabricmanager-580": "580.196.07-0ubuntu0.24.04.1", "libnvidia-nscq-580": "580.196.07-0ubuntu0.24.04.1"}' > "$STATE/dpkg.json"; echo '{"active": true, "enabled": true}' > "$STATE/service.json"; FAKE_SMI=all-ready run
+restarts="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("restarts", 0))' "$STATE/service.json")"
+[ $rc -eq 0 ] && [ "$(installed_version nvidia-fabricmanager-580)" = "580.95.05-0ubuntu0.24.04.1" ] && [ "$restarts" = "1" ] && pass "packages newer than the loaded driver are replaced and the service restarted" || bad "newer packages replaced (rc=$rc, fm=$(installed_version nvidia-fabricmanager-580), restarts=$restarts)"
+
+# CUDA repository layout (driver 610.57.04 on an HGX B300): plain package
+# names, and libnvsdm with a longer patch number that shares the prefix.
+CUDA_REPO='{
+  "nvidia-fabricmanager": ["610.57.04-1ubuntu1", "610.43.02-1ubuntu1"],
+  "libnvidia-nscq": ["610.57.04-1ubuntu1", "610.43.02-1ubuntu1"],
+  "libnvsdm": ["610.57.041-1ubuntu1", "610.57.04-1ubuntu1", "610.43.02-1ubuntu1"],
+  "nvlsm": ["2025.12.211-1"]
+}'
+host 610.57.04; printf '%s' "$CUDA_REPO" > "$STATE/repo.json"; FAKE_SMI=all-ready run -e nvidia_fabric_manager_nvlink5=true
+[ $rc -eq 0 ] && [ "$(installed_version nvidia-fabricmanager)" = "610.57.04-1ubuntu1" ] && [ "$(installed_version libnvidia-nscq)" = "610.57.04-1ubuntu1" ] && [ "$(installed_version nvlsm)" = "2025.12.211-1" ] && pass "CUDA repository package names resolve" || bad "CUDA repository names (rc=$rc, fm=$(installed_version nvidia-fabricmanager))"
+[ "$(installed_version libnvsdm)" = "610.57.04-1ubuntu1" ] && pass "libnvsdm matches the full version, not a longer patch with the same prefix" || bad "libnvsdm version boundary (libnvsdm=$(installed_version libnvsdm))"
+
+host 610.57.04; printf '%s' '{"nvidia-fabricmanager": ["610.57.04-1ubuntu1"], "libnvidia-nscq": ["610.57.04-1ubuntu1"], "libnvsdm": ["610.57.041-1ubuntu1", "610.43.02-1ubuntu1"], "nvlsm": ["2025.12.211-1"]}' > "$STATE/repo.json"; FAKE_SMI=all-ready run -e nvidia_fabric_manager_nvlink5=true
+[ $rc -ne 0 ] && has "no libnvsdm-610 or libnvsdm package matches driver 610.57.04" && [ "$(count systemd)" = "0" ] && pass "libnvsdm of another driver version fails before starting" || bad "libnvsdm mismatch fails (rc=$rc)"
+
+host 620.70.10; run
+[ $rc -ne 0 ] && has "From driver branch 620" && [ "$(cat "$STATE/dpkg.json")" = "{}" ] && pass "branch 620 and later is refused" || bad "branch 620 refused (rc=$rc)"
 
 echo
 echo "$passed passed, $failed failed"

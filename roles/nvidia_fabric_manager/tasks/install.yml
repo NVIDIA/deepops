@@ -1,21 +1,60 @@
 ---
-# nvidia-fabricmanager-<branch> depends on the exact driver version, so apt
-# refuses a Fabric Manager that does not match the installed driver.
-- name: install Fabric Manager
+# apt would pick the newest candidate of a package, which can be a later patch
+# release of the same branch than the loaded driver; the Ubuntu packages only
+# tie it to the driver packages on disk, not to the loaded module. So pick the
+# exact version here and fail before anything starts when none matches.
+- name: update the package cache
   apt:
-    name: "{{ nvidia_fabric_manager_packages }}"
-    state: present
     update_cache: yes
-  register: nvidia_fabric_manager_fm_packages
+  changed_when: false
 
-# libnvsdm has to match the driver version too; nvlsm is versioned on its own.
+- name: list the driver-coupled packages to match
+  set_fact:
+    nvidia_fabric_manager_wanted: >-
+      {{ nvidia_fabric_manager_packages
+         + (nvidia_fabric_manager_nvlink5_driver_packages if nvidia_fabric_manager_nvlink5 | bool else []) }}
+
+# Read-only: installed and offered versions of every candidate name.
+- name: list the versions of the driver-coupled packages
+  shell: |
+    for p in {{ nvidia_fabric_manager_wanted | flatten | map('quote') | join(' ') }}; do
+      dpkg-query -W -f='installed ${Package} ${Version} ${db:Status-Status}\n' "$p" 2>/dev/null
+      apt-cache madison "$p" 2>/dev/null | awk -F'|' '$3 !~ /Sources/ { gsub(/ /, "", $1); gsub(/ /, "", $2); print "candidate", $1, $2 }'
+    done
+    true
+  register: nvidia_fabric_manager_versions
+  changed_when: false
+  check_mode: false
+
+- name: pick the versions that match the loaded driver
+  set_fact:
+    nvidia_fabric_manager_matched: >-
+      {{ nvidia_fabric_manager_versions.stdout
+         | nvidia_fm_match_packages(nvidia_fabric_manager_wanted, nvidia_fabric_manager_driver) }}
+
+- name: fail when a package does not match the loaded driver
+  assert:
+    that: nvidia_fabric_manager_matched | rejectattr('spec') | list | length == 0
+    fail_msg: >-
+      {{ nvidia_fabric_manager_matched | rejectattr('spec') | map(attribute='message') | join('; ') }}.
+      Add a repository that has these packages at version {{ nvidia_fabric_manager_driver }},
+      or install the driver that matches the packages and reboot.
+    quiet: true
+
+# allow_downgrade brings back a package that an earlier run installed at a
+# later version than the loaded driver.
+- name: install Fabric Manager at the loaded driver version
+  apt:
+    name: "{{ nvidia_fabric_manager_matched | map(attribute='spec') | list }}"
+    state: present
+    allow_downgrade: yes
+  register: nvidia_fabric_manager_fm_result
+
 - name: install the NVLink subnet manager for NVLink 5
   apt:
-    name:
-      - nvlsm
-      - "libnvsdm={{ nvidia_fabric_manager_driver }}*"
+    name: "{{ nvidia_fabric_manager_nvlink5_packages }}"
     state: present
-  register: nvidia_fabric_manager_nvlink5_packages
+  register: nvidia_fabric_manager_nvlsm_result
   when: nvidia_fabric_manager_nvlink5 | bool
 
 # In a dry run the packages above are not really installed, so the unit file
@@ -24,13 +63,14 @@
   set_fact:
     nvidia_fabric_manager_pending: >-
       {{ ansible_check_mode
-         and (nvidia_fabric_manager_fm_packages is changed
-              or nvidia_fabric_manager_nvlink5_packages is changed) }}
+         and (nvidia_fabric_manager_fm_result is changed
+              or nvidia_fabric_manager_nvlsm_result is changed) }}
 
+# Restart after a package change so the running service is the matched one.
 - name: start Fabric Manager
   systemd:
     name: nvidia-fabricmanager.service
-    state: started
+    state: "{{ 'restarted' if nvidia_fabric_manager_fm_result is changed else 'started' }}"
     enabled: yes
   register: nvidia_fabric_manager_service
   when: not nvidia_fabric_manager_pending

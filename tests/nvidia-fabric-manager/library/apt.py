@@ -5,8 +5,8 @@ $FAKE_STATE/dpkg.json holds the installed packages ({name: version}) and
 repo.json the versions the repositories offer ({name: [version, ...]}). It
 follows the apt behaviour the role relies on: a bare name keeps an installed
 package or installs the newest candidate, "name=version" needs a candidate
-that matches the version exactly (apt also takes a glob such as "610.57.04*"),
-and a downgrade fails without allow_downgrade. Check mode reports the change
+or an installed package that matches the version exactly (apt also takes a
+glob such as "610.57.04*"), and a downgrade fails without allow_downgrade. Check mode reports the change
 without saving it. Calls are logged to calls.log.
 """
 import fnmatch
@@ -51,6 +51,9 @@ def main():
     changes = []
     for spec in names:
         pkg, _, want = spec.partition("=")
+        current = installed.get(pkg)
+        if want and current and fnmatch.fnmatchcase(current, want):
+            continue  # apt knows the installed version even if no repository has it
         offered = sorted(repo.get(pkg, []), key=vkey, reverse=True)
         if want:
             matches = [v for v in offered if fnmatch.fnmatchcase(v, want)]
@@ -62,7 +65,6 @@ def main():
             module.fail_json(msg="E: Version '%s' for '%s' was not found" % (want, pkg) if want
                              else "E: Unable to locate package %s" % pkg)
         target = matches[0]
-        current = installed.get(pkg)
         if current == target:
             continue
         if current and vkey(target) < vkey(current) and not module.params["allow_downgrade"]:

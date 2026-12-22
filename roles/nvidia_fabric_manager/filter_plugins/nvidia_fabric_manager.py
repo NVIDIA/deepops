@@ -123,8 +123,77 @@ def nvidia_fm_fabric_state(text, rc=0):
     return result
 
 
+def _upstream(version):
+    """Upstream part of a Debian version: no epoch, no distribution revision."""
+    if re.match(r"^[0-9]+:", version):
+        version = version.split(":", 1)[1]
+    return version.rsplit("-", 1)[0]
+
+
+def _alternatives(entry):
+    if isinstance(entry, str):
+        return [entry]
+    if isinstance(entry, (list, tuple)) and entry and all(isinstance(n, str) for n in entry):
+        return list(entry)
+    raise TypeError("each package entry must be a name or a list of names, got %r" % (entry,))
+
+
+def nvidia_fm_match_packages(text, wanted, driver):
+    """Pick the package version that matches the loaded driver exactly.
+
+    text is what the role's probe prints, one line per known version:
+    "installed <name> <version> <dpkg status>" and "candidate <name> <version>"
+    (apt-cache madison order, newest first). wanted lists the packages; an
+    entry can be a list of alternative names, tried in order.
+
+    A version matches when its upstream part equals the driver version, so
+    580.95.05 matches 580.95.05-0ubuntu0.24.04.1 and 580.95.05-1ubuntu1 but
+    not 580.95.051 or 580.196.07. An installed match is kept even when no
+    repository offers it any more. Returns one dict per entry with "spec"
+    ("name=version", or "" when nothing matches) and "message".
+    """
+    driver = str(driver).strip()
+    installed = {}
+    offered = {}
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) == 4 and parts[0] == "installed" and parts[3] == "installed":
+            installed[parts[1]] = parts[2]
+        elif len(parts) == 3 and parts[0] == "candidate":
+            offered.setdefault(parts[1], []).append(parts[2])
+
+    result = []
+    for entry in wanted:
+        names = _alternatives(entry)
+        spec = ""
+        kept = False
+        for name in names:
+            version = installed.get(name)
+            if version and _upstream(version) == driver:
+                spec, kept = "%s=%s" % (name, version), True
+                break
+        for name in names:
+            if spec:
+                break
+            for version in offered.get(name, []):
+                if _upstream(version) == driver:
+                    spec = "%s=%s" % (name, version)
+                    break
+        seen = []
+        for name in names:
+            versions = ([installed[name]] if name in installed else []) + offered.get(name, [])
+            for version in versions:
+                if "%s %s" % (name, version) not in seen:
+                    seen.append("%s %s" % (name, version))
+        message = "" if spec else "no %s package matches driver %s (found: %s)" % (
+            " or ".join(names), driver, ", ".join(seen) or "none")
+        result.append({"names": names, "spec": spec, "installed": kept, "message": message})
+    return result
+
+
 class FilterModule(object):
     def filters(self):
         return {
             "nvidia_fm_fabric_state": nvidia_fm_fabric_state,
+            "nvidia_fm_match_packages": nvidia_fm_match_packages,
         }

@@ -44,6 +44,37 @@ nvidia_fabric_manager_nvlink5: true    # B200 and B300 only
 A host-only setting works the same way in `config/host_vars/<host>.yml`. Hosts
 outside the group skip every Fabric Manager task.
 
+## Package versions
+
+For driver branches before 620, Fabric Manager refuses to start unless its
+version matches the loaded driver. The role reads the version of the loaded
+module from `/sys/module/nvidia/version`, not the driver packages on disk, and
+installs these packages at exactly that version:
+
+| Package | Ubuntu archive name | CUDA repository name |
+|---------|---------------------|----------------------|
+| Fabric Manager | `nvidia-fabricmanager-<branch>` | `nvidia-fabricmanager` |
+| NSCQ | `libnvidia-nscq-<branch>` | `libnvidia-nscq` |
+| NVSDM (NVLink 5 only) | none | `libnvsdm` |
+
+A driver at 580.95.05 accepts 580.95.05 with any distribution revision, such as
+`580.95.05-0ubuntu0.24.04.1` or `580.95.05-1ubuntu1`, and nothing else: not a
+newer patch of the same branch and not a longer version with the same prefix.
+`libnvsdm` follows the same rule because NVIDIA's own
+`nvidia-driver-pinning-<version>` package pins it to the driver version along
+with Fabric Manager and NSCQ. `nvlsm` has its own date-based version and is
+installed as is.
+
+If a repository offers no matching version, the role fails before it installs
+or starts anything and lists the versions it found. Packages that an earlier
+run installed at another version are replaced by the matching ones, and the
+service restarts. A matching package that is already installed stays, even
+when the repository has moved on to a newer patch.
+
+After a driver upgrade, reboot so the new module is loaded, then rerun the
+role. Branch 620 and later are not supported yet: from 620 on, Fabric Manager
+has its own version and is not matched to the driver.
+
 ## Readiness check
 
 After it starts Fabric Manager, the role waits until the fabric is trained.

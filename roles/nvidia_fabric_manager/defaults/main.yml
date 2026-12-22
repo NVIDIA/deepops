@@ -8,11 +8,23 @@ nvidia_fabric_manager_install: false
 # (nvidia_driver_ubuntu_use_open_kernel_modules: true).
 nvidia_fabric_manager_nvlink5: false
 
-# Must be the branch of the installed driver; the packages pin the exact version.
-nvidia_fabric_manager_branch: "{{ nvidia_driver_ubuntu_branch | default(nvidia_driver_branch | default('580')) }}"
+# Driver-coupled packages. Each is installed at the full version of the loaded
+# driver: 580.95.05 accepts 580.95.05-<revision> and nothing else. An entry
+# lists alternative names, tried in order: the Ubuntu archive names the
+# packages after the branch (nvidia-fabricmanager-580), the CUDA repository
+# uses plain names from branch 580 on (nvidia-fabricmanager).
+nvidia_fabric_manager_branch: "{{ nvidia_fabric_manager_driver.split('.')[0] }}"
 nvidia_fabric_manager_packages:
-  - "nvidia-fabricmanager-{{ nvidia_fabric_manager_branch }}"
-  - "libnvidia-nscq-{{ nvidia_fabric_manager_branch }}"
+  - ["nvidia-fabricmanager-{{ nvidia_fabric_manager_branch }}", "nvidia-fabricmanager"]
+  - ["libnvidia-nscq-{{ nvidia_fabric_manager_branch }}", "libnvidia-nscq"]
+
+# NVLink 5: libnvsdm is coupled to the driver the same way (NVIDIA's
+# nvidia-driver-pinning-<version> package pins it to the driver version);
+# nvlsm has its own date-based version and is installed as is.
+nvidia_fabric_manager_nvlink5_driver_packages:
+  - ["libnvsdm-{{ nvidia_fabric_manager_branch }}", "libnvsdm"]
+nvidia_fabric_manager_nvlink5_packages:
+  - nvlsm
 
 # Where the loaded kernel module reports its version.
 nvidia_fabric_manager_driver_version_file: /sys/module/nvidia/version

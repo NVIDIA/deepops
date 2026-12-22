@@ -98,5 +98,85 @@ class TestFabricState(unittest.TestCase):
         self.assertEqual(result["problems"], ["00000000:18:00.0: Fabric State or Status missing"])
 
 
+
+class TestMatchPackages(unittest.TestCase):
+    WANTED = [["nvidia-fabricmanager-580", "nvidia-fabricmanager"],
+              ["libnvidia-nscq-580", "libnvidia-nscq"]]
+
+    def match(self, lines, driver="580.95.05", wanted=None):
+        return filters.nvidia_fm_match_packages("\n".join(lines), wanted or self.WANTED, driver)
+
+    def test_newer_candidate_is_not_picked(self):
+        result = self.match([
+            "candidate nvidia-fabricmanager-580 580.196.07-0ubuntu0.24.04.1",
+            "candidate nvidia-fabricmanager-580 580.95.05-0ubuntu0.24.04.1",
+            "candidate libnvidia-nscq-580 580.196.07-0ubuntu0.24.04.1",
+            "candidate libnvidia-nscq-580 580.95.05-0ubuntu0.24.04.1",
+        ])
+        self.assertEqual([r["spec"] for r in result],
+                         ["nvidia-fabricmanager-580=580.95.05-0ubuntu0.24.04.1",
+                          "libnvidia-nscq-580=580.95.05-0ubuntu0.24.04.1"])
+
+    def test_installed_match_is_kept_without_a_candidate(self):
+        result = self.match([
+            "installed nvidia-fabricmanager-580 580.95.05-0ubuntu0.24.04.1 installed",
+            "candidate nvidia-fabricmanager-580 580.196.07-0ubuntu0.24.04.1",
+            "installed libnvidia-nscq-580 580.95.05-0ubuntu0.24.04.1 installed",
+        ])
+        self.assertEqual([r["spec"] for r in result],
+                         ["nvidia-fabricmanager-580=580.95.05-0ubuntu0.24.04.1",
+                          "libnvidia-nscq-580=580.95.05-0ubuntu0.24.04.1"])
+        self.assertTrue(all(r["installed"] for r in result))
+
+    def test_installed_mismatch_is_replaced(self):
+        result = self.match([
+            "installed nvidia-fabricmanager-580 580.196.07-0ubuntu0.24.04.1 installed",
+            "candidate nvidia-fabricmanager-580 580.196.07-0ubuntu0.24.04.1",
+            "candidate nvidia-fabricmanager-580 580.95.05-0ubuntu0.24.04.1",
+        ], wanted=[self.WANTED[0]])
+        self.assertEqual(result[0]["spec"], "nvidia-fabricmanager-580=580.95.05-0ubuntu0.24.04.1")
+        self.assertFalse(result[0]["installed"])
+
+    def test_removed_package_does_not_count(self):
+        result = self.match(["installed nvidia-fabricmanager-580 580.95.05-0ubuntu0.24.04.1 config-files"],
+                            wanted=[self.WANTED[0]])
+        self.assertEqual(result[0]["spec"], "")
+
+    def test_version_boundary(self):
+        wanted = [["libnvsdm-610", "libnvsdm"]]
+        result = self.match(["candidate libnvsdm 610.57.041-1ubuntu1", "candidate libnvsdm 610.57.04-1ubuntu1"],
+                            driver="610.57.04", wanted=wanted)
+        self.assertEqual(result[0]["spec"], "libnvsdm=610.57.04-1ubuntu1")
+        result = self.match(["candidate libnvsdm 610.57.041-1ubuntu1", "candidate libnvsdm 610.57.0-1ubuntu1",
+                             "candidate libnvsdm 610.43.02-1ubuntu1"], driver="610.57.04", wanted=wanted)
+        self.assertEqual(result[0]["spec"], "")
+        self.assertIn("610.57.041-1ubuntu1", result[0]["message"])
+
+    def test_alternative_names_in_order(self):
+        result = self.match([
+            "candidate nvidia-fabricmanager 580.95.05-1ubuntu1",
+            "candidate nvidia-fabricmanager-580 580.95.05-0ubuntu0.24.04.1",
+        ], wanted=[self.WANTED[0]])
+        self.assertEqual(result[0]["spec"], "nvidia-fabricmanager-580=580.95.05-0ubuntu0.24.04.1")
+        result = self.match(["candidate nvidia-fabricmanager 580.95.05-1ubuntu1"], wanted=[self.WANTED[0]])
+        self.assertEqual(result[0]["spec"], "nvidia-fabricmanager=580.95.05-1ubuntu1")
+
+    def test_epoch_and_plain_name(self):
+        result = self.match(["candidate libnvsdm 1:580.95.05-1"], wanted=["libnvsdm"])
+        self.assertEqual(result[0]["spec"], "libnvsdm=1:580.95.05-1")
+
+    def test_no_match_message(self):
+        result = self.match(["candidate nvidia-fabricmanager-580 580.196.07-0ubuntu0.24.04.1"], wanted=[self.WANTED[0]])
+        self.assertEqual(result[0]["message"],
+                         "no nvidia-fabricmanager-580 or nvidia-fabricmanager package matches driver 580.95.05 "
+                         "(found: nvidia-fabricmanager-580 580.196.07-0ubuntu0.24.04.1)")
+        result = self.match([], wanted=[self.WANTED[0]])
+        self.assertTrue(result[0]["message"].endswith("(found: none)"))
+
+    def test_bad_entry(self):
+        with self.assertRaises(TypeError):
+            self.match([], wanted=[5])
+
+
 if __name__ == "__main__":
     unittest.main()
