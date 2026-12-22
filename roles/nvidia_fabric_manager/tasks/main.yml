@@ -41,22 +41,29 @@
     state: started
     enabled: yes
 
-# "nvidia-smi -q" reports "Fabric / State: Completed, Status: Success" once the
-# NVSwitch fabric is trained; CUDA jobs fail before that.
-- name: wait for the NVSwitch fabric
-  shell: "nvidia-smi -q | grep -A 2 -E '^ +Fabric$' | grep -E 'State|Status'"
-  register: nvidia_fabric_manager_state
+# "nvidia-smi -q" has one Fabric section per GPU. CUDA can use the NVSwitch
+# fabric only when every GPU reports State "Completed" and Status "Success".
+# The nvidia_fm_fabric_state filter (filter_plugins/) checks each GPU on its
+# own, the GPU count and the exit code of nvidia-smi itself. It stops waiting
+# early once the answer cannot change (a GPU failed or has no fabric data).
+- name: wait for the NVSwitch fabric on every GPU
+  command: nvidia-smi -q
+  register: nvidia_fabric_manager_smi
+  changed_when: false
+  failed_when: false
   until: >-
-    nvidia_fabric_manager_state.rc == 0
-    and 'In Progress' not in nvidia_fabric_manager_state.stdout
-    and 'Not Started' not in nvidia_fabric_manager_state.stdout
+    (nvidia_fabric_manager_smi.stdout | default('')
+     | nvidia_fm_fabric_state(nvidia_fabric_manager_smi.rc | default(1))).final
+    or (nvidia_fabric_manager_smi.attempts | default(1) | int) >= (nvidia_fabric_manager_wait_retries | int)
   retries: "{{ nvidia_fabric_manager_wait_retries }}"
   delay: "{{ nvidia_fabric_manager_wait_delay }}"
-  changed_when: false
 
-- name: fail when the fabric did not come up
-  fail:
-    msg: "NVSwitch fabric is not ready: {{ nvidia_fabric_manager_state.stdout_lines | join(', ') }}"
-  when: >-
-    'Completed' not in nvidia_fabric_manager_state.stdout
-    or 'Success' not in nvidia_fabric_manager_state.stdout
+- name: check that every GPU joined the NVSwitch fabric
+  vars:
+    nvidia_fabric_manager_fabric: >-
+      {{ nvidia_fabric_manager_smi.stdout | default('')
+         | nvidia_fm_fabric_state(nvidia_fabric_manager_smi.rc | default(1)) }}
+  assert:
+    that: nvidia_fabric_manager_fabric.ready
+    fail_msg: "NVSwitch fabric is not ready: {{ nvidia_fabric_manager_fabric.problems | join('; ') }}"
+    success_msg: "NVSwitch fabric is ready: {{ nvidia_fabric_manager_fabric.gpus | join('; ') }}"

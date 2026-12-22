@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Fake modinfo: "modinfo -F version nvidia" prints $FAKE_STATE/driver_version.
+[ "$*" = "-F version nvidia" ] || exit 2
+cat "$FAKE_STATE/driver_version" 2>/dev/null
