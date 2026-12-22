@@ -10,5 +10,6 @@
     nvidia_driver_ubuntu_use_open_kernel_modules: true
     nvidia_fabric_manager_wait_retries: 3
     nvidia_fabric_manager_wait_delay: 0
+    nvidia_fabric_manager_driver_version_file: "{{ lookup('env', 'FAKE_STATE') }}/driver_version"
   roles:
     - nvidia_fabric_manager

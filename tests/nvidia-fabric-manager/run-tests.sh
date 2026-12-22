@@ -18,9 +18,12 @@ bad()  { failed=$((failed + 1)); echo "FAIL - $1"; }
 
 # Ubuntu archive layout: the branch-named packages, and a newer patch release
 # of the same branch next to the one the running driver needs.
+# libnvsdm and nvlsm come from the CUDA repository.
 REPO='{
   "nvidia-fabricmanager-580": ["580.196.07-0ubuntu0.24.04.1", "580.95.05-0ubuntu0.24.04.1"],
-  "libnvidia-nscq-580": ["580.196.07-0ubuntu0.24.04.1", "580.95.05-0ubuntu0.24.04.1"]
+  "libnvidia-nscq-580": ["580.196.07-0ubuntu0.24.04.1", "580.95.05-0ubuntu0.24.04.1"],
+  "libnvsdm": ["580.196.07-1ubuntu1", "580.95.05-1ubuntu1"],
+  "nvlsm": ["2025.10.11-1"]
 }'
 INSTALLED='{
   "nvidia-fabricmanager-580": "580.95.05-0ubuntu0.24.04.1",
@@ -73,6 +76,36 @@ converged; FAKE_SMI=training,all-ready run
 
 converged; FAKE_SMI=training run
 [ $rc -ne 0 ] && has "00000000:2A:00.0: In Progress / N/A" && [ "$(count nvidia-smi)" = "3" ] && pass "still training after all retries fails" || bad "still training after all retries fails (rc=$rc, probes=$(count nvidia-smi))"
+
+echo "# check mode: read-only probes run, nothing is required before it exists"
+host -; FAKE_SMI=not-started run --check
+[ $rc -eq 0 ] && has "no NVIDIA driver is loaded yet" && pass "dry run on a new host without a driver passes" || bad "dry run on a new host without a driver passes (rc=$rc)"
+
+host 580.95.05; FAKE_SMI=not-started run --check
+[ $rc -eq 0 ] && has "Fabric Manager would be installed or started" && pass "dry run with packages to install passes" || bad "dry run with packages to install passes (rc=$rc)"
+[ "$(count systemd)" = "0" ] && [ "$(count nvidia-smi)" = "0" ] && pass "dry run does not start or probe a service it has not installed" || bad "dry run does not start or probe (systemd=$(count systemd), probes=$(count nvidia-smi))"
+[ "$(cat "$STATE/dpkg.json")" = "{}" ] && [ ! -e "$STATE/service.json" ] && pass "dry run changes nothing" || bad "dry run changes nothing"
+
+host 580.95.05; FAKE_SMI=not-started run --check -e nvidia_fabric_manager_nvlink5=true
+[ $rc -eq 0 ] && grep -q "^apt nvlsm libnvsdm=580\.95\.05" "$STATE/calls.log" && pass "NVLink 5 dry run asks for libnvsdm of the loaded driver" || bad "NVLink 5 dry run libnvsdm version (rc=$rc): $(grep libnvsdm "$STATE/calls.log")"
+
+converged; FAKE_SMI=all-ready run --check
+[ $rc -eq 0 ] && has "NVSwitch fabric is ready" && [ "$(count nvidia-smi)" = "1" ] && pass "dry run on a converged host checks the fabric" || bad "dry run on a converged host checks the fabric (rc=$rc, probes=$(count nvidia-smi))"
+
+converged; FAKE_SMI=one-failed run --check
+[ $rc -ne 0 ] && has "00000000:2A:00.0: Completed / Failure" && pass "dry run on a converged host reports a failed fabric" || bad "dry run on a converged host reports a failed fabric (rc=$rc)"
+
+host 580.95.05; printf '%s' "$INSTALLED" > "$STATE/dpkg.json"; FAKE_SMI=not-started run --check
+[ $rc -eq 0 ] && [ "$(count nvidia-smi)" = "0" ] && pass "dry run with the service still to start skips the fabric check" || bad "dry run with the service still to start (rc=$rc, probes=$(count nvidia-smi))"
+
+host 580.95.05; FAKE_SMI=all-ready run
+[ $rc -eq 0 ] && pass "real run on a new host installs, starts and checks" || bad "real run on a new host (rc=$rc)"
+
+host "not-a-version"; run
+[ $rc -ne 0 ] && has "Could not read the NVIDIA driver version" && pass "a malformed driver version is refused" || bad "a malformed driver version is refused (rc=$rc)"
+
+host -; run
+[ $rc -ne 0 ] && has "Could not read the NVIDIA driver version" && pass "a real run without a driver is refused" || bad "a real run without a driver is refused (rc=$rc)"
 
 echo
 echo "$passed passed, $failed failed"

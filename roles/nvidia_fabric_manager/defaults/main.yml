@@ -14,6 +14,9 @@ nvidia_fabric_manager_packages:
   - "nvidia-fabricmanager-{{ nvidia_fabric_manager_branch }}"
   - "libnvidia-nscq-{{ nvidia_fabric_manager_branch }}"
 
+# Where the loaded kernel module reports its version.
+nvidia_fabric_manager_driver_version_file: /sys/module/nvidia/version
+
 # How long to wait for the fabric to finish training after Fabric Manager starts.
 nvidia_fabric_manager_wait_retries: 30
 nvidia_fabric_manager_wait_delay: 10

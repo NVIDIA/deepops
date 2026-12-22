@@ -1,0 +1,79 @@
+---
+# nvidia-fabricmanager-<branch> depends on the exact driver version, so apt
+# refuses a Fabric Manager that does not match the installed driver.
+- name: install Fabric Manager
+  apt:
+    name: "{{ nvidia_fabric_manager_packages }}"
+    state: present
+    update_cache: yes
+  register: nvidia_fabric_manager_fm_packages
+
+# libnvsdm has to match the driver version too; nvlsm is versioned on its own.
+- name: install the NVLink subnet manager for NVLink 5
+  apt:
+    name:
+      - nvlsm
+      - "libnvsdm={{ nvidia_fabric_manager_driver }}*"
+    state: present
+  register: nvidia_fabric_manager_nvlink5_packages
+  when: nvidia_fabric_manager_nvlink5 | bool
+
+# In a dry run the packages above are not really installed, so the unit file
+# may not exist yet and the fabric cannot have been trained by them.
+- name: note package changes a dry run did not make
+  set_fact:
+    nvidia_fabric_manager_pending: >-
+      {{ ansible_check_mode
+         and (nvidia_fabric_manager_fm_packages is changed
+              or nvidia_fabric_manager_nvlink5_packages is changed) }}
+
+- name: start Fabric Manager
+  systemd:
+    name: nvidia-fabricmanager.service
+    state: started
+    enabled: yes
+  register: nvidia_fabric_manager_service
+  when: not nvidia_fabric_manager_pending
+
+- name: report what the dry run skipped
+  debug:
+    msg: >-
+      Dry run: Fabric Manager would be installed or started, so the
+      NVSwitch fabric check is skipped. It runs on the real run.
+  when: >-
+    nvidia_fabric_manager_pending
+    or (ansible_check_mode and nvidia_fabric_manager_service is changed)
+
+# "nvidia-smi -q" has one Fabric section per GPU. CUDA can use the NVSwitch
+# fabric only when every GPU reports State "Completed" and Status "Success".
+# The nvidia_fm_fabric_state filter (filter_plugins/) checks each GPU on its
+# own, the GPU count and the exit code of nvidia-smi itself. It stops waiting
+# early once the answer cannot change (a GPU failed or has no fabric data).
+# Read-only, so a dry run on a converged host checks the fabric too.
+- name: check the NVSwitch fabric
+  when: >-
+    not nvidia_fabric_manager_pending
+    and not (ansible_check_mode and nvidia_fabric_manager_service is changed)
+  block:
+    - name: wait for the NVSwitch fabric on every GPU
+      command: nvidia-smi -q
+      register: nvidia_fabric_manager_smi
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      until: >-
+        (nvidia_fabric_manager_smi.stdout | default('')
+         | nvidia_fm_fabric_state(nvidia_fabric_manager_smi.rc | default(1))).final
+        or (nvidia_fabric_manager_smi.attempts | default(1) | int) >= (nvidia_fabric_manager_wait_retries | int)
+      retries: "{{ nvidia_fabric_manager_wait_retries }}"
+      delay: "{{ nvidia_fabric_manager_wait_delay }}"
+
+    - name: check that every GPU joined the NVSwitch fabric
+      vars:
+        nvidia_fabric_manager_fabric: >-
+          {{ nvidia_fabric_manager_smi.stdout | default('')
+             | nvidia_fm_fabric_state(nvidia_fabric_manager_smi.rc | default(1)) }}
+      assert:
+        that: nvidia_fabric_manager_fabric.ready
+        fail_msg: "NVSwitch fabric is not ready: {{ nvidia_fabric_manager_fabric.problems | join('; ') }}"
+        success_msg: "NVSwitch fabric is ready: {{ nvidia_fabric_manager_fabric.gpus | join('; ') }}"

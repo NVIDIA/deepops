@@ -13,57 +13,36 @@
     - nvidia_fabric_manager_nvlink5 | bool
     - not (nvidia_driver_ubuntu_use_open_kernel_modules | default(false) | bool)
 
+# Read-only, so it runs in check mode too: the packages depend on it.
 - name: read the installed driver version
-  shell: "cat /sys/module/nvidia/version 2>/dev/null || modinfo -F version nvidia"
+  shell: "cat {{ nvidia_fabric_manager_driver_version_file }} 2>/dev/null || modinfo -F version nvidia"
   register: nvidia_fabric_manager_driver_version
   changed_when: false
-
-# nvidia-fabricmanager-<branch> depends on the exact driver version, so apt
-# refuses a Fabric Manager that does not match the installed driver.
-- name: install Fabric Manager
-  apt:
-    name: "{{ nvidia_fabric_manager_packages }}"
-    state: present
-    update_cache: yes
-
-# libnvsdm has to match the driver version too; nvlsm is versioned on its own.
-- name: install the NVLink subnet manager for NVLink 5
-  apt:
-    name:
-      - nvlsm
-      - "libnvsdm={{ nvidia_fabric_manager_driver_version.stdout | trim }}*"
-    state: present
-  when: nvidia_fabric_manager_nvlink5 | bool
-
-- name: start Fabric Manager
-  systemd:
-    name: nvidia-fabricmanager.service
-    state: started
-    enabled: yes
-
-# "nvidia-smi -q" has one Fabric section per GPU. CUDA can use the NVSwitch
-# fabric only when every GPU reports State "Completed" and Status "Success".
-# The nvidia_fm_fabric_state filter (filter_plugins/) checks each GPU on its
-# own, the GPU count and the exit code of nvidia-smi itself. It stops waiting
-# early once the answer cannot change (a GPU failed or has no fabric data).
-- name: wait for the NVSwitch fabric on every GPU
-  command: nvidia-smi -q
-  register: nvidia_fabric_manager_smi
-  changed_when: false
   failed_when: false
-  until: >-
-    (nvidia_fabric_manager_smi.stdout | default('')
-     | nvidia_fm_fabric_state(nvidia_fabric_manager_smi.rc | default(1))).final
-    or (nvidia_fabric_manager_smi.attempts | default(1) | int) >= (nvidia_fabric_manager_wait_retries | int)
-  retries: "{{ nvidia_fabric_manager_wait_retries }}"
-  delay: "{{ nvidia_fabric_manager_wait_delay }}"
+  check_mode: false
 
-- name: check that every GPU joined the NVSwitch fabric
-  vars:
-    nvidia_fabric_manager_fabric: >-
-      {{ nvidia_fabric_manager_smi.stdout | default('')
-         | nvidia_fm_fabric_state(nvidia_fabric_manager_smi.rc | default(1)) }}
-  assert:
-    that: nvidia_fabric_manager_fabric.ready
-    fail_msg: "NVSwitch fabric is not ready: {{ nvidia_fabric_manager_fabric.problems | join('; ') }}"
-    success_msg: "NVSwitch fabric is ready: {{ nvidia_fabric_manager_fabric.gpus | join('; ') }}"
+- name: remember the driver version
+  set_fact:
+    nvidia_fabric_manager_driver: "{{ nvidia_fabric_manager_driver_version.stdout | default('') | trim }}"
+
+- name: fail when the driver version is unknown
+  fail:
+    msg: >-
+      Could not read the NVIDIA driver version (got "{{ nvidia_fabric_manager_driver }}").
+      Install and load the driver before Fabric Manager.
+  when:
+    - nvidia_fabric_manager_driver is not match('^[0-9]+[.][0-9]+([.][0-9]+)?$')
+    - not (ansible_check_mode and nvidia_fabric_manager_driver == '')
+
+# In a dry run on a new host the driver install earlier in the same run only
+# reports what it would do, so there is no driver yet to match packages to.
+- name: skip Fabric Manager in a dry run without a driver
+  debug:
+    msg: >-
+      Dry run: no NVIDIA driver is loaded yet. Fabric Manager is installed
+      and checked on the real run, after the driver.
+  when: ansible_check_mode and nvidia_fabric_manager_driver == ''
+
+- name: install and check Fabric Manager
+  include_tasks: install.yml
+  when: nvidia_fabric_manager_driver != ''

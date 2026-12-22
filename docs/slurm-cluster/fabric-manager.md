@@ -66,6 +66,23 @@ NVSwitch fabric is not ready: 00000000:2A:00.0: Completed / Failure
 
 The parsing lives in `roles/nvidia_fabric_manager/filter_plugins/`.
 
+## Dry runs
+
+`ansible-playbook --check` runs the read-only probes for real: the driver
+version and, on a host where nothing would change, the fabric check. It does not
+expect results from steps it only simulates:
+
+- On a new host the driver install earlier in the same run is simulated too, so
+  no driver is loaded. The role reports this and skips the rest for that host.
+- When packages would be installed, the service start and the fabric check are
+  skipped, because the unit file and a trained fabric would only exist after
+  the real install.
+- On a converged host the dry run checks the fabric, and fails if it is not
+  ready.
+
+A real run without a loaded driver, or with a driver version it cannot read,
+fails before it installs anything.
+
 ## Tests
 
 `tests/nvidia-fabric-manager/` runs offline, without a GPU or root:
