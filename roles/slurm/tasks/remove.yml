@@ -70,15 +70,18 @@
 - name: remove the files listed by the build archive
   shell: |
     set -o pipefail
-    grep '^/' {{ slurm_remove_file_list }} > /tmp/slurm-remove-files
+    # mktemp makes a new root-owned file (mode 0600) that no other user can
+    # have created in advance, and the trap removes it however the task ends.
+    list=$(mktemp)
+    trap 'rm -f "$list"' EXIT
+    grep '^/' {{ slurm_remove_file_list }} > "$list"
     # rm without -r cannot delete a directory, even if the list is wrong.
-    xargs -r -d '\n' rm -f -- < /tmp/slurm-remove-files
+    xargs -r -d '\n' rm -f -- < "$list"
     # Then the directories Slurm owns (every parent of a listed file whose
     # path names slurm, hwloc or PMIx), deepest first, if they are now empty.
-    awk -F/ '{ p = ""; for (i = 2; i < NF; i++) { p = p "/" $i; print p } }' /tmp/slurm-remove-files \
+    awk -F/ '{ p = ""; for (i = 2; i < NF; i++) { p = p "/" $i; print p } }' "$list" \
       | grep -iE '/slurm|^{{ hwloc_install_prefix }}|^{{ pmix_install_prefix }}' | sort -ru \
       | xargs -r -d '\n' rmdir --ignore-fail-on-non-empty --
-    rm -f /tmp/slurm-remove-files
   args:
     executable: /bin/bash
   changed_when: true
