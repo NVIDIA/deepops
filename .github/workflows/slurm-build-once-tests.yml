@@ -5,15 +5,6 @@ name: test slurm build-once failure handling
 # the build-once task files on local stand-in hosts with a fake make, so run
 # it whenever those files or the tests change.
 on:
-  push:
-    paths:
-      - 'roles/slurm/defaults/main.yml'
-      - 'roles/slurm/tasks/build*.yml'
-      - 'roles/slurm/tasks/hwloc.yml'
-      - 'roles/slurm/tasks/pmix.yml'
-      - 'roles/slurm/tasks/remove-packages.yml'
-      - 'tests/slurm-build-once/**'
-      - '.github/workflows/slurm-build-once-tests.yml'
   pull_request:
     paths:
       - 'roles/slurm/defaults/main.yml'
@@ -23,7 +14,9 @@ on:
       - 'roles/slurm/tasks/remove-packages.yml'
       - 'tests/slurm-build-once/**'
       - '.github/workflows/slurm-build-once-tests.yml'
-  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-once:
@@ -31,6 +24,8 @@ jobs:
     steps:
       - name: check out repo
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: set up python
         uses: actions/setup-python@v5
