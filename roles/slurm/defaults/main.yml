@@ -139,3 +139,9 @@ slurm_remove_confirm: false
 # munge is only used by Slurm in a DeepOps cluster. Keep it if something else
 # on the hosts authenticates with it.
 slurm_remove_munge: true
+
+# Treat each NUMA node as a socket (SlurmdParameters=numa_node_as_socket).
+# Needed when NVML reports GPU core affinity per NUMA node and a socket holds
+# more than one NUMA node; slurmd otherwise rejects the node with "GRES
+# autodetected core affinity ... doesn't match socket boundaries".
+slurm_numa_node_as_socket: false

@@ -2,13 +2,15 @@
 SOCKETS=`lscpu | grep "Socket(s):"  | cut -d : -f 2 | awk '{print $1}'`
 THREADSPERCORE=`lscpu | grep "Thread(s) per core:" | cut -d : -f 2 | awk '{print $1}'`
 CORESPERSOCKET=`lscpu | grep "Core(s) per socket:" | cut -d : -f 2 | awk '{print $1}'`
+NUMANODES=`lscpu | grep "^NUMA node(s):" | cut -d : -f 2 | awk '{print $1}'`
 echo "{"
 echo "  \"cpu_topology\": {"
 echo "    \"sockets\": \"$SOCKETS\","
 echo "    \"cores_per_socket\": \"$CORESPERSOCKET\","
 echo "    \"threads_per_core\": \"$THREADSPERCORE\"",
 echo "    \"physical_cores\": \"$(expr $SOCKETS \* $CORESPERSOCKET)\"",
-echo "    \"logical_cpus\": \"$(expr $SOCKETS \* $CORESPERSOCKET \* $THREADSPERCORE)\""
+echo "    \"logical_cpus\": \"$(expr $SOCKETS \* $CORESPERSOCKET \* $THREADSPERCORE)\"",
+echo "    \"numa_nodes\": \"${NUMANODES:-0}\""
 echo "  },"
 echo "  \"gpu_topology\": ["
 gpus=$(for i in `lspci | grep -E "(3D|VGA compatible) controller: NVIDIA" | awk '{print $1}' | sed 's/^0000://g' | cut -d : -f 1`; do \
