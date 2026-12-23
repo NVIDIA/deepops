@@ -1,8 +1,13 @@
 ---
+# Skip it when the cluster is set not to install CUDA
+# (slurm_cluster_install_cuda: false): the hosts keep the CUDA they have, and
+# NVML autodetection at run time only needs the driver's libnvidia-ml.
 - name: Install CUDA when we require NVML support for autodetection
   include_role:
     name: nvidia_cuda
-  when: slurm_autodetect_nvml|default(false)
+  when:
+    - slurm_autodetect_nvml|default(false)
+    - slurm_cluster_install_cuda|default(true)|bool
 
 - name: Setup role
   include_tasks: setup-role.yml
