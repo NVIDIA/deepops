@@ -27,20 +27,46 @@
       register: slurm_build_archive_stat
       when: slurm_is_build_host
 
+    # An archive packed by an earlier version of this file has directory
+    # entries. rc 0: it has some, 1: it has none, 2: tar could not list it.
+    - name: check the build archive for directory entries
+      shell: |
+        members=$(tar -tzf {{ slurm_build_archive | quote }}) || exit 2
+        printf '%s\n' "$members" | awk '/\/$/ {found = 1} END {exit !found}'
+      register: slurm_build_archive_dirs
+      changed_when: false
+      failed_when: false
+      when: slurm_is_build_host and slurm_build_archive_stat.stat.exists
+
     # build-stage.yml removes the archive whenever it publishes a new stage, so
     # an existing archive was packed from the current stages.
+    #
+    # Pack regular files and symlinks only. For a directory entry, tar sets the
+    # mode of that directory on every host that unpacks the archive, and the
+    # "./" entry is the destination itself, which is / there. The original
+    # Ubuntu 24.04 tar (1.35+dfsg-3build1) left / at mode 0700 after
+    # extracting "./" with --no-overwrite-dir, which locked every non-root
+    # user and service, Ansible's own login included, out of the host.
     - name: pack the build for the other hosts
       shell: |
-        set -eu
+        set -euo pipefail
         archive={{ slurm_build_archive | quote }}
-        trap 'rm -f "$archive.tmp"' EXIT
-        tar -czf "$archive.tmp" \
-          -C {{ (slurm_build_stage_dir ~ '/hwloc') | quote }} . \
-          -C {{ (slurm_build_stage_dir ~ '/pmix') | quote }} . \
-          -C {{ (slurm_build_stage_dir ~ '/slurm') | quote }} .
+        trap 'rm -f "$archive.tar" "$archive.tmp"' EXIT
+        rm -f "$archive.tar"
+        for stage in {{ (slurm_build_stage_dir ~ '/hwloc') | quote }} \
+                     {{ (slurm_build_stage_dir ~ '/pmix') | quote }} \
+                     {{ (slurm_build_stage_dir ~ '/slurm') | quote }}; do
+          (cd "$stage" && find . ! -type d -print0 \
+            | tar --null --no-recursion -rf "$archive.tar" -T -)
+        done
+        gzip -c "$archive.tar" > "$archive.tmp"
         mv "$archive.tmp" "$archive"
+      args:
+        executable: /bin/bash
       changed_when: true
-      when: slurm_is_build_host and not slurm_build_archive_stat.stat.exists
+      when: >-
+        slurm_is_build_host
+        and (not slurm_build_archive_stat.stat.exists or slurm_build_archive_dirs.rc != 1)
 
     - name: read the digest of the build archive
       stat:
@@ -151,6 +177,17 @@
           register: slurm_build_archive_members
           changed_when: false
 
+        - name: check that the build archive has no directory entries
+          assert:
+            that: slurm_build_archive_dirs_found | length == 0
+            fail_msg: >-
+              The build archive has directory entries ({{ slurm_build_archive_dirs_found[:3] | join(', ') }}),
+              which would reset the mode of existing directories, / included, when unpacked.
+              The Slurm installed on {{ inventory_hostname }} was left as it is.
+            quiet: true
+          vars:
+            slurm_build_archive_dirs_found: "{{ slurm_build_archive_members.stdout_lines | select('match', '.*/$') | list }}"
+
         - name: check that the build archive is complete before replacing anything
           assert:
             that: slurm_build_archive_missing | length == 0
@@ -181,7 +218,6 @@
             remote_src: true
             dest: /
             extra_opts:
-              - --no-overwrite-dir
               # Follow existing directory symlinks (/lib -> usr/lib on merged-/usr
               # systems). Without this, tar replaces /lib with a real directory that
               # only holds the PAM modules, and the node fails to boot.

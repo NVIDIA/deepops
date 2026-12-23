@@ -41,6 +41,10 @@ marker() { cat "$R/opt/deepops/build/slurm-build-once.sha256" 2>/dev/null; }
 marker_is() { [ "$(marker)" = "$1" ]; }
 leftovers() { find "$W/tmp" -maxdepth 1 -name 'deepops-slurm-*' | grep -q .; }
 no_leftovers() { ! leftovers; }
+# no_dir_entries <archive>: the archive holds no directory entries. awk reads
+# the whole listing; grep -q would stop early and fail tar under pipefail.
+no_dir_entries() { "$W/bin/tar" -tzf "$1" | awk '/\/$/ {found = 1} END {exit found}'; }
+root_state() { ls -ldn / | awk '{print $1, $3, $4}'; }
 
 # Host lines for the inventory, one "name: {vars}" per argument.
 hosts=()
@@ -235,8 +239,12 @@ case_new_stage_drops_the_old_archive() {
 
 case_complete_archive_replaces_install() {
   stage
+  local root_before
+  root_before=$(root_state)
   play -e test_distribute=true -e '{"test_needs_archive": ["node1"]}'
   check "the run succeeds" [ "$rc" -eq 0 ]
+  check "the archive has no directory entries" no_dir_entries "$W/builder/slurm-build.tar.gz"
+  check "/ keeps its mode and owner" [ "$(root_state)" = "$root_before" ]
   check "the previous plugins are removed" missing "$P/lib/slurm/previous_plugin.so"
   check "slurmd comes from the build" contains "$P/sbin/slurmd" "install"
   check "the units arrived" [ -f "$R/opt/deepops/build/slurm/etc/slurmd.service" ]
@@ -244,6 +252,19 @@ case_complete_archive_replaces_install() {
   check "the PAM module went through the symlink" [ -f "$R/usr/lib/security/pam_slurm_adopt.so" ]
   check "the installed digest is recorded" marker_is "$(sha256 "$W/builder/slurm-build.tar.gz")"
   check "no transfer directory or private copy is left" no_leftovers
+}
+
+case_archive_with_directories_is_packed_again() {
+  stage
+  # An archive packed by the earlier version of the role, with "./" and every
+  # other directory of the stages.
+  "$W/bin/tar" -czf "$W/builder/slurm-build.tar.gz" -C "$W/builder/stage/hwloc" . \
+    -C "$W/builder/stage/pmix" . -C "$W/builder/stage/slurm" .
+  play -e test_distribute=true -e '{"test_needs_archive": ["node1"]}'
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "the archive is packed again without directory entries" no_dir_entries "$W/builder/slurm-build.tar.gz"
+  check "slurmd comes from the build" contains "$P/sbin/slurmd" "install"
+  check "the installed digest is the new archive's" marker_is "$(sha256 "$W/builder/slurm-build.tar.gz")"
 }
 
 case_incomplete_archive_keeps_install() {
