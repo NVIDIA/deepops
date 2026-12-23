@@ -1,5 +1,19 @@
 #!/bin/bash
+# Memory that jobs can use, in MiB: 95% of MemTotal, less the memory reserved
+# for huge pages. MemTotal counts the huge page pool, but ordinary processes
+# cannot allocate from it, so on a host that reserves huge pages at boot a
+# Slurm RealMemory based on MemTotal alone exceeds what a job can get.
+# "Hugetlb:" covers the pool of every page size; kernels without that line
+# report the default page size only, as HugePages_Total x Hugepagesize.
 # printf "%d" keeps the value an integer regardless of locale: the default
 # awk print emits a float whose decimal separator follows LC_NUMERIC, which
 # on comma-decimal locales produces invalid JSON and breaks the local fact.
-echo "{ \"total_mb\": $(free -m | awk '/^Mem:/ {printf "%d", $2*0.95}') }"
+echo "{ \"total_mb\": $(awk '
+  /^MemTotal:/ { total = $2 }
+  /^Hugetlb:/ { hugetlb = $2; has_hugetlb = 1 }
+  /^HugePages_Total:/ { pages = $2 }
+  /^Hugepagesize:/ { pagesize = $2 }
+  END {
+    reserved = has_hugetlb ? hugetlb : pages * pagesize
+    printf "%d", (total - reserved) / 1024 * 0.95
+  }' /proc/meminfo) }"
