@@ -1,10 +1,33 @@
 ---
+# cpupower comes from linux-tools-<running kernel>. A mirror or an offline
+# bundle may not carry the package for the kernel the node runs, and the
+# prolog/epilog scripts already skip CPU governor changes without cpupower,
+# so install it only when APT can find it.
+- name: check for linux-tools of the running kernel
+  command: apt-cache policy linux-tools-{{ ansible_kernel }}
+  register: slurm_linux_tools_policy
+  changed_when: false
+  when: ansible_os_family == "Debian"
+
 - name: install dependencies
   apt:
     name: "{{ item }}"
   with_items:
     - linux-tools-{{ ansible_kernel }}  # for cpupower, used in prolog+epilog
-  when: ansible_os_family == "Debian"
+  when:
+    - ansible_os_family == "Debian"
+    - "'Candidate:' in slurm_linux_tools_policy.stdout"
+    - "'Candidate: (none)' not in slurm_linux_tools_policy.stdout"
+
+- name: warn when linux-tools of the running kernel is not available
+  debug:
+    msg: >-
+      linux-tools-{{ ansible_kernel }} is not available from the configured
+      APT sources; cpupower is not installed and the prolog/epilog will not
+      change the CPU frequency governor.
+  when:
+    - ansible_os_family == "Debian"
+    - "'Candidate:' not in slurm_linux_tools_policy.stdout or 'Candidate: (none)' in slurm_linux_tools_policy.stdout"
 
 - name: install dependencies
   yum:
