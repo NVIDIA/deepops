@@ -33,3 +33,19 @@
   service:
     name: rsyslog
     state: restarted
+
+- name: slurm remove daemon-reload
+  systemd:
+    daemon_reload: yes
+
+- name: slurm remove ldconfig
+  command: ldconfig
+  changed_when: true
+
+# Only when rsyslog was running: restarting an installed but stopped or
+# disabled rsyslog would start it.
+- name: slurm remove restart rsyslog
+  service:
+    name: rsyslog
+    state: restarted
+  when: ansible_facts.services['rsyslog.service']['state'] | default('') == 'running'

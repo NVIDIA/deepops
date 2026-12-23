@@ -133,3 +133,9 @@ pmix_src_url: "https://github.com/openpmix/openpmix/releases/download/v{{ pmix_v
 pmix_install_prefix: /opt/deepops/pmix
 pmix_configure: "./configure --prefix={{ pmix_install_prefix }} --with-hwloc={{ hwloc_install_prefix }}"
 pmix_force_rebuild: no
+
+# Removal (playbooks/slurm-cluster/slurm-remove.yml)
+slurm_remove_confirm: false
+# munge is only used by Slurm in a DeepOps cluster. Keep it if something else
+# on the hosts authenticates with it.
+slurm_remove_munge: true
