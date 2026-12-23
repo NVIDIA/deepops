@@ -72,15 +72,11 @@ new_work() {
   printf '#!/bin/sh\nexit 0\n' > "$W/bin/ldconfig"
   chmod +x "$W/bin/ldconfig"
   # The role needs GNU tar (macOS ships bsdtar as tar, GNU tar as gtar).
-  # ansible's unarchive prefers gtar, so both names lead to GNU tar here.
-  local gnu_tar
-  gnu_tar=$(command -v gtar || command -v tar)
-  if [ "$(id -u)" -ne 0 ]; then
-    export REAL_GTAR=$gnu_tar TEST_WORK=$W
-    ln -s "$here/tar-nonroot" "$W/bin/gtar"
-  else
-    ln -s "$gnu_tar" "$W/bin/gtar"
-  fi
+  # ansible's unarchive prefers gtar, so both names lead to GNU tar here. Any
+  # error from it fails the run: as a regular user, an archive that would
+  # reset the mode of /, or of any directory above the scratch tree, fails
+  # with "Cannot change mode".
+  ln -s "$(command -v gtar || command -v tar)" "$W/bin/gtar"
   ln -s gtar "$W/bin/tar"
   mkdir -p "$W/packages"
   local pkg
