@@ -11,7 +11,9 @@
 # a rebuilt archive of the same versions still reaches every host.
 #
 # The build host packs only stages built from this run's inputs, and
-# <archive>.inputs records which inputs an archive was packed from.
+# <archive>.inputs records which inputs an archive was packed from. The other
+# hosts remove the distribution packages that the build replaces only after
+# their copy has passed every check.
 
 - name: copy the build to the other hosts
   vars:
@@ -237,6 +239,13 @@
               {{ (slurm_build_required_files.hwloc + slurm_build_required_files.pmix + slurm_build_required_files.slurm)
                  | map('regex_replace', '^/*', './') | difference(slurm_build_archive_members.stdout_lines) }}
 
+        # Only now, with a copy that passed every check: a host whose build
+        # host fails keeps the installation it runs on.
+        - name: remove the distribution packages that the build replaces
+          include_tasks: remove-packages.yml
+          vars:
+            slurm_remove_packages_of: "{{ slurm_build_components }}"
+
         # Same as the build path does before "make install": drop plugins of the old version.
         - name: remove old slurm plugin dir before unpacking
           file:
@@ -308,6 +317,18 @@
             path: "{{ slurm_build_unpack_dir.path }}"
             state: absent
           when: slurm_build_unpack_dir.path is defined
+
+    # A host that already runs this run's build removes them on every run, as
+    # the build host does, but only once the build host has packed the
+    # archive in this run.
+    - name: remove the distribution packages on hosts that already run this build
+      include_tasks: remove-packages.yml
+      vars:
+        slurm_remove_packages_of: "{{ slurm_build_components }}"
+      when:
+        - not slurm_is_build_host
+        - not slurm_install_from_build_host | bool
+        - hostvars[slurm_build_host_resolved].slurm_build_archive_digest | default('') | length == 64
 
     - name: update ld cache after unpacking
       command: ldconfig

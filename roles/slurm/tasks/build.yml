@@ -131,28 +131,14 @@
     - slurm_build_lua | bool
     - ansible_os_family == 'RedHat'
 
+# With slurm_build_once the other hosts remove these packages in
+# build-once.yml, once this run's archive has reached them and passed every
+# check.
 - name: remove slurm packages
-  apt:
-    name: "{{ item }}"
-    state: absent
-  with_items:
-    - slurm
-    - slurm-wlm
-    - slurmctld
-    - slurmdbd
-    - slurmd
-  when: ansible_distribution == 'Ubuntu'
-  failed_when: false
-
-- name: remove slurm packages
-  yum:
-    name: "{{ item }}"
-    state: absent
-  with_items:
-    - slurm
-  when: ansible_os_family == 'RedHat'
-  failed_when: false
-
+  include_tasks: remove-packages.yml
+  vars:
+    slurm_remove_packages_of: [slurm]
+  when: slurm_is_build_host
 
 - name: gather service facts
   ansible.builtin.service_facts:

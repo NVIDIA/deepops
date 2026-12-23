@@ -38,28 +38,14 @@
   with_items: "{{ slurm_hwloc_deps }}"
   when: ansible_os_family == 'RedHat'
 
+# With slurm_build_once the other hosts remove these packages in
+# build-once.yml, once this run's archive has reached them and passed every
+# check.
 - name: remove hwloc packages
-  apt:
-    name: "{{ item }}"
-    state: absent
-  with_items:
-    - hwloc
-    - libhwloc-dev
-    - libhwloc5
-  when: ansible_distribution == 'Ubuntu'
-  failed_when: false
-
-- name: remove hwloc packages
-  yum:
-    name: "{{ item }}"
-    state: absent
-  with_items:
-    - hwloc-devel
-    - hwloc-libs
-    - hwloc
-  when: ansible_os_family == 'RedHat'
-  failed_when: false
-
+  include_tasks: remove-packages.yml
+  vars:
+    slurm_remove_packages_of: [hwloc]
+  when: slurm_is_build_host
 
 - name: when building, try to uninstall first before downloading source
   when: hwloc_build

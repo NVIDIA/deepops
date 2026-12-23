@@ -5,9 +5,10 @@
 # and a real hwloc/PMIx/Slurm build takes far too long for a regression test.
 # These cases run the role's own build-once task files with ansible-playbook
 # on stand-in hosts that all use the local connection. A fake make "installs"
-# the files listed in fake-make.conf, and every install path points into a
-# scratch tree, so the tests need neither root nor network and touch nothing
-# outside that tree.
+# the files listed in fake-make.conf, a stand-in apt module (library/apt.py)
+# keeps the distribution packages of the other hosts as files in that tree,
+# and every install path points into a scratch tree, so the tests need neither
+# root nor network and touch nothing outside that tree.
 #
 # Usage: tests/slurm-build-once/run-tests.sh [case ...]
 # DEEPOPS_TEST_ROOT runs the cases against another checkout's roles/.
@@ -46,6 +47,10 @@ no_leftovers() { ! leftovers; }
 # the whole listing; grep -q would stop early and fail tar under pipefail.
 no_dir_entries() { "$W/bin/tar" -tzf "$1" | awk '/\/$/ {found = 1} END {exit found}'; }
 root_state() { ls -ldn / | awk '{print $1, $3, $4}'; }
+# The distribution packages node1 runs on before the run.
+distro_packages=(hwloc libhwloc-dev libhwloc5 pmix libpmix-dev libpmix5 slurm slurm-wlm slurmctld slurmdbd slurmd)
+packages_kept() { [ "$(ls "$W/packages" | wc -l)" -eq ${#distro_packages[@]} ] && missing "$W/packages.log"; }
+packages_removed() { [ -z "$(ls -A "$W/packages")" ]; }
 
 # Host lines for the inventory, one "name: {vars}" per argument.
 hosts=()
@@ -77,6 +82,11 @@ new_work() {
     ln -s "$gnu_tar" "$W/bin/gtar"
   fi
   ln -s gtar "$W/bin/tar"
+  mkdir -p "$W/packages"
+  local pkg
+  for pkg in "${distro_packages[@]}"; do
+    touch "$W/packages/$pkg"
+  done
 
   local b=$R/opt/deepops/build
   mkdir -p "$b/slurm/etc" "$b/hwloc" "$b/pmix"
@@ -109,6 +119,7 @@ new_work() {
 [defaults]
 inventory = $W/inventory.yml
 roles_path = $W/stub:$repo/roles
+library = $here/library
 host_key_checking = False
 retry_files_enabled = False
 deprecation_warnings = False
@@ -166,7 +177,7 @@ play() {
   fi
   # The slurm_pam_lib_dir of the role's vars/ files takes precedence over
   # inventory variables, so it goes in as an extra variable.
-  ( cd "$W" && PATH="$W/bin:$PATH" TMPDIR="$W/tmp" ANSIBLE_CONFIG="$W/ansible.cfg" \
+  ( cd "$W" && PATH="$W/bin:$PATH" TMPDIR="$W/tmp" ANSIBLE_CONFIG="$W/ansible.cfg" TEST_PACKAGES="$W/packages" \
       ansible-playbook "$here/playbook.yml" -e "slurm_pam_lib_dir=$R/lib/security" "$@" ) \
     > "$W/log" 2>&1
   rc=$?
@@ -252,6 +263,7 @@ case_complete_archive_replaces_install() {
   check "the directory symlink is kept" [ -L "$R/lib" ]
   check "the PAM module went through the symlink" [ -f "$R/usr/lib/security/pam_slurm_adopt.so" ]
   check "the installed digest is recorded" marker_is "$(sha256 "$W/builder/slurm-build.tar.gz")"
+  check "the distribution packages are removed" packages_removed
   check "no transfer directory or private copy is left" no_leftovers
 }
 
@@ -277,6 +289,7 @@ case_incomplete_archive_keeps_install() {
   check "the missing plugin is named" contains "$W/log" "select_cons_tres.so"
   check "the previous plugins are kept" [ -f "$P/lib/slurm/previous_plugin.so" ]
   check "the previous slurmd is kept" contains "$P/sbin/slurmd" previous
+  check "the distribution packages are kept" packages_kept
   check "no private copy of the archive is left" no_leftovers
 }
 
@@ -378,6 +391,58 @@ case_stage_of_other_inputs_is_not_packed() {
   check "the run fails" [ "$rc" -ne 0 ]
   check "the reason is given" contains "$W/log" "was not built from this run's versions and settings"
   check "slurmd on node1 is kept" contains "$P/sbin/slurmd" previous
+  check "the distribution packages are kept" packages_kept
+}
+
+# ---------------------------------------------------------------- packages
+
+# node1 runs the distribution's packages and has never had the archive. It
+# runs the role's own hwloc.yml and pmix.yml before the build host delivers.
+case_failed_build_host_leaves_package_install() {
+  play -e test_builder_fails=true -e test_receiver_tasks=true -e test_distribute=true
+  check "the run fails" [ "$rc" -ne 0 ]
+  check "node1 stops for want of this run's archive" contains "$W/log" "builder did not deliver a build archive in this run"
+  check "node1 keeps its distribution packages" packages_kept
+  check "the previous slurmd is kept" contains "$P/sbin/slurmd" previous
+}
+
+case_package_install_is_replaced_after_the_checks() {
+  stage
+  play -e test_receiver_tasks=true -e test_distribute=true
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "node1 removed its distribution packages" packages_removed
+  check "slurmd comes from the build" contains "$P/sbin/slurmd" "install"
+  check "the installed digest is recorded" marker_is "$(sha256 "$W/builder/slurm-build.tar.gz")"
+}
+
+# The stand-in play cannot run build.yml, which needs root. Check that it,
+# hwloc.yml and pmix.yml remove packages only through remove-packages.yml,
+# and only on the build host (every host without slurm_build_once).
+case_only_the_build_host_removes_packages_before_building() {
+  local py
+  py=$(head -1 "$(command -v ansible-playbook)" | sed 's/^#! *//')
+  "$py" - "$repo/roles/slurm/tasks" > "$W/log" 2>&1 <<'EOF'
+import os, sys, yaml
+removers = {m + s for m in ("", "ansible.builtin.", "ansible.legacy.")
+            for s in ("apt", "yum", "dnf", "package")}
+def walk(tasks):
+    for task in tasks or []:
+        yield task
+        for key in ("block", "rescue", "always"):
+            yield from walk(task.get(key))
+for name in ("build.yml", "hwloc.yml", "pmix.yml"):
+    includes = 0
+    for task in walk(yaml.safe_load(open(os.path.join(sys.argv[1], name)))):
+        for module in removers & task.keys():
+            args = task[module]
+            assert not (isinstance(args, dict) and args.get("state") == "absent"), (name, task.get("name"))
+        if task.get("include_tasks") == "remove-packages.yml":
+            includes += 1
+            assert task.get("when") == "slurm_is_build_host", (name, task)
+    assert includes == 1, (name, includes)
+EOF
+  rc=$?
+  check "build.yml, hwloc.yml and pmix.yml leave the other hosts' packages to build-once.yml" [ "$rc" -eq 0 ]
 }
 
 # ---------------------------------------------------------------- preflight

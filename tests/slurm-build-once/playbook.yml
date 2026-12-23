@@ -29,6 +29,21 @@
         tasks_from: build-stage-check
       when: slurm_is_build_host
 
+    # The other hosts run the role's own hwloc.yml and pmix.yml, which decide
+    # whether they need the archive and must leave their packages alone. The
+    # stand-in hosts share one file system, so the build host does not.
+    - name: run hwloc.yml on the other hosts
+      include_role:
+        name: slurm
+        tasks_from: hwloc
+      when: not slurm_is_build_host and test_receiver_tasks | default(false) | bool
+
+    - name: run pmix.yml on the other hosts
+      include_role:
+        name: slurm
+        tasks_from: pmix
+      when: not slurm_is_build_host and test_receiver_tasks | default(false) | bool
+
     # What the test asks to stage, plus every stage build-stage-check.yml
     # found out of date, which the role would build and stage again
     # (test_skip_restage leaves those out, as a broken check would).

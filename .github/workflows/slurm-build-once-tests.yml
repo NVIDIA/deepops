@@ -11,6 +11,7 @@ on:
       - 'roles/slurm/tasks/build*.yml'
       - 'roles/slurm/tasks/hwloc.yml'
       - 'roles/slurm/tasks/pmix.yml'
+      - 'roles/slurm/tasks/remove-packages.yml'
       - 'tests/slurm-build-once/**'
       - '.github/workflows/slurm-build-once-tests.yml'
   pull_request:
@@ -19,6 +20,7 @@ on:
       - 'roles/slurm/tasks/build*.yml'
       - 'roles/slurm/tasks/hwloc.yml'
       - 'roles/slurm/tasks/pmix.yml'
+      - 'roles/slurm/tasks/remove-packages.yml'
       - 'tests/slurm-build-once/**'
       - '.github/workflows/slurm-build-once-tests.yml'
   workflow_dispatch:
