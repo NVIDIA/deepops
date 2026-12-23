@@ -23,6 +23,7 @@
     insertafter: '^GRUB_CMDLINE_LINUX=[^\\$]'
     line: 'GRUB_CMDLINE_LINUX="${GRUB_CMDLINE_LINUX} cgroup_enable=memory swapaccount=1"'
   register: update_grub
+  when: slurm_node_grub_cgroup | bool
 
 - name: update grub
   block:
