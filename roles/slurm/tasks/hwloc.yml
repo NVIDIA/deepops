@@ -14,16 +14,10 @@
     hwloc_build: no
   when: hwloc_info_version.stdout == hwloc_version and not hwloc_force_rebuild
 
-- name: check the staged hwloc build
-  stat:
-    path: "{{ slurm_build_stage_dir }}/hwloc{{ hwloc_install_prefix }}/bin/hwloc-info"
-  register: hwloc_staged
-  when: slurm_build_once and slurm_is_build_host
-
 - name: build hwloc again to stage it for the other hosts
   set_fact:
     hwloc_build: yes
-  when: slurm_build_once and slurm_is_build_host and not hwloc_staged.stat.exists
+  when: slurm_build_once and slurm_is_build_host and 'hwloc' in slurm_build_stale_stages
 
 - name: leave the hwloc build to the build host
   set_fact:
@@ -65,6 +59,7 @@
     - hwloc
   when: ansible_os_family == 'RedHat'
   failed_when: false
+
 
 - name: when building, try to uninstall first before downloading source
   when: hwloc_build

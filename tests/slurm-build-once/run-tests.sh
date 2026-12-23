@@ -34,6 +34,7 @@ check() {
 }
 
 contains() { grep -qF -- "$2" "$1"; }
+not_contains() { ! grep -qF -- "$2" "$1"; }
 missing() { [ ! -e "$1" ] && [ ! -L "$1" ]; }
 same_file() { cmp -s "$1" "$2"; }
 sha256() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
@@ -279,6 +280,19 @@ case_incomplete_archive_keeps_install() {
   check "no private copy of the archive is left" no_leftovers
 }
 
+case_archive_from_other_inputs_is_packed_again() {
+  stage
+  distribute -e '{"test_needs_archive": ["node1"]}'
+  check "the first run succeeds" [ "$rc" -eq 0 ]
+  check "the first archive carries hwloc" contains <("$W/bin/tar" -tzf "$W/builder/slurm-build.tar.gz") "/hwloc/bin/hwloc-info"
+  # hwloc is left out from now on; no stage is published again.
+  distribute -e slurm_include_hwloc=false
+  check "the second run succeeds" [ "$rc" -eq 0 ]
+  check "the archive is packed again without hwloc" \
+    not_contains <("$W/bin/tar" -tzf "$W/builder/slurm-build.tar.gz") "/hwloc/bin/hwloc-info"
+  check "node1 installs the new archive" marker_is "$(sha256 "$W/builder/slurm-build.tar.gz")"
+}
+
 # ---------------------------------------------------------------- digests
 
 distribute() { play -e test_distribute=true "$@"; }
@@ -329,6 +343,41 @@ case_failed_build_leaves_install_intact() {
   check "slurmd is still build 1" contains "$P/sbin/slurmd" "install 1"
   check "the installed digest is unchanged" marker_is "$first_digest"
   check "no transfer directory or private copy is left" no_leftovers
+}
+
+# Upgrade from version 1 to version 2, where the build host's live install of
+# version 2 succeeded but staging it failed. On the retry the build host
+# reports version 2, so its version check finds nothing to build, while the
+# published stage still holds version 1. The archive name carries the
+# version, as the role's default does.
+case_retry_after_failed_staging_sends_the_new_version() {
+  local archive='{"slurm_build_archive": "'"$W"'/builder/slurm-{{ slurm_version }}.tar.gz"}'
+  stage -e slurm_version=1 -e "$archive"
+  distribute -e slurm_version=1 -e "$archive" -e '{"test_needs_archive": ["node1"]}'
+  check "version 1 is installed on node1" contains "$P/sbin/slurmd" "install 1"
+
+  FAKE_MAKE_BUILD=2 FAKE_MAKE_FAIL=install-contrib stage_slurm -e slurm_version=2 -e "$archive"
+  check "staging version 2 fails" [ "$rc" -ne 0 ]
+  check "the published stage is still version 1" contains "$W/builder/stage/slurm$P/sbin/slurmd" "install 1"
+
+  FAKE_MAKE_BUILD=2 distribute -e slurm_version=2 -e "$archive" -e '{"test_needs_archive": ["node1"]}'
+  check "the retry succeeds" [ "$rc" -eq 0 ]
+  check "the build host stages version 2 again" contains "$W/builder/stage/slurm$P/sbin/slurmd" "install 2"
+  check "the version 2 archive carries version 2" \
+    contains <("$W/bin/tar" -xzOf "$W/builder/slurm-2.tar.gz" ".$P/sbin/slurmd") "install 2"
+  check "node1 runs version 2" contains "$P/sbin/slurmd" "install 2"
+  check "node1 records the version 2 archive" marker_is "$(sha256 "$W/builder/slurm-2.tar.gz")"
+}
+
+case_stage_of_other_inputs_is_not_packed() {
+  stage
+  # The build host skips building, as if its stage check were wrong: the
+  # stage records version 1 while this run asks for version 2.
+  play -e slurm_version=2 -e test_skip_restage=true -e test_distribute=true \
+    -e '{"test_needs_archive": ["node1"]}'
+  check "the run fails" [ "$rc" -ne 0 ]
+  check "the reason is given" contains "$W/log" "was not built from this run's versions and settings"
+  check "slurmd on node1 is kept" contains "$P/sbin/slurmd" previous
 }
 
 # ---------------------------------------------------------------- preflight

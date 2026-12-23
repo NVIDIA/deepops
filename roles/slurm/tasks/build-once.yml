@@ -9,15 +9,41 @@
 # for every file in slurm_build_required_files. Each host records the digest
 # it installed, so a rerun skips hosts that already have this archive, while
 # a rebuilt archive of the same versions still reaches every host.
+#
+# The build host packs only stages built from this run's inputs, and
+# <archive>.inputs records which inputs an archive was packed from.
 
 - name: copy the build to the other hosts
+  vars:
+    # What the archive must be packed from: the inputs of every stage it carries.
+    slurm_build_archive_inputs: >-
+      {{ dict(slurm_build_components | zip(slurm_build_components | map('extract', slurm_build_stage_inputs))) }}
   block:
     - name: make the staging directories
       file:
         path: "{{ slurm_build_stage_dir }}/{{ item }}"
         state: directory
         mode: "0755"
-      loop: [hwloc, pmix, slurm]
+      loop: "{{ slurm_build_components }}"
+      when: slurm_is_build_host
+
+    # After an upgrade whose live install succeeded but whose staging failed,
+    # the build host reports the new version while the stage still holds the
+    # previous one. Such a stage is never sent.
+    - name: check the staged builds against this run's inputs
+      include_tasks: build-stage-check.yml
+      when: slurm_is_build_host
+
+    - name: refuse to pack a stage built from other inputs
+      assert:
+        that: slurm_build_stale_components | length == 0
+        fail_msg: >-
+          The staged {{ slurm_build_stale_components | join(', ') }} in {{ slurm_build_stage_dir }}
+          was not built from this run's versions and settings, so it is not sent to the other
+          hosts. Run the play again to build and stage it again.
+        quiet: true
+      vars:
+        slurm_build_stale_components: "{{ slurm_build_components | intersect(slurm_build_stale_stages) }}"
       when: slurm_is_build_host
 
     - name: check for the build archive
@@ -38,8 +64,16 @@
       failed_when: false
       when: slurm_is_build_host and slurm_build_archive_stat.stat.exists
 
-    # build-stage.yml removes the archive whenever it publishes a new stage, so
-    # an existing archive was packed from the current stages.
+    - name: read the inputs the build archive was packed from
+      slurp:
+        src: "{{ slurm_build_archive }}.inputs"
+      register: slurm_build_archive_recorded
+      failed_when: false
+      when: slurm_is_build_host and slurm_build_archive_stat.stat.exists
+
+    # build-stage.yml removes the archive whenever it publishes a new stage.
+    # An existing archive is packed again unless it was packed from this
+    # run's inputs (a component left out since, for example).
     #
     # Pack regular files and symlinks only. For a directory entry, tar sets the
     # mode of that directory on every host that unpacks the archive, and the
@@ -51,22 +85,25 @@
       shell: |
         set -euo pipefail
         archive={{ slurm_build_archive | quote }}
-        trap 'rm -f "$archive.tar" "$archive.tmp"' EXIT
+        trap 'rm -f "$archive.tar" "$archive.tmp" "$archive.inputs.tmp"' EXIT
         rm -f "$archive.tar"
-        for stage in {{ (slurm_build_stage_dir ~ '/hwloc') | quote }} \
-                     {{ (slurm_build_stage_dir ~ '/pmix') | quote }} \
-                     {{ (slurm_build_stage_dir ~ '/slurm') | quote }}; do
+        for stage in{% for component in slurm_build_components %} {{ (slurm_build_stage_dir ~ '/' ~ component) | quote }}{% endfor %}; do
           (cd "$stage" && find . ! -type d -print0 \
             | tar --null --no-recursion -rf "$archive.tar" -T -)
         done
         gzip -c "$archive.tar" > "$archive.tmp"
+        printf '%s\n' {{ slurm_build_archive_inputs | to_json(sort_keys=True) | quote }} > "$archive.inputs.tmp"
         mv "$archive.tmp" "$archive"
+        mv "$archive.inputs.tmp" "$archive.inputs"
       args:
         executable: /bin/bash
       changed_when: true
       when: >-
         slurm_is_build_host
-        and (not slurm_build_archive_stat.stat.exists or slurm_build_archive_dirs.rc != 1)
+        and (not slurm_build_archive_stat.stat.exists
+             or slurm_build_archive_dirs.rc != 1
+             or (slurm_build_archive_recorded.content | default('') | b64decode | trim)
+                != (slurm_build_archive_inputs | to_json(sort_keys=True)))
 
     - name: read the digest of the build archive
       stat:

@@ -8,6 +8,11 @@
 # the published stage, and the archive packed from it, as they were.
 # Publishing a new stage removes the archive, so build-once.yml packs it again.
 #
+# Next to each published stage, <stage>.inputs records what it was built from
+# (slurm_build_stage_inputs). build-stage-check.yml compares that with the
+# inputs of later runs, so a stage of other versions or settings is built
+# again rather than sent to the other hosts.
+#
 # Input: slurm_stage_component (hwloc, pmix or slurm).
 
 - name: "install {{ slurm_stage_component }} into the staging directory for the other hosts"
@@ -33,7 +38,7 @@
     set -eu
     stage={{ (slurm_build_stage_dir ~ '/' ~ slurm_stage_component) | quote }}
     new="$stage.new"
-    trap 'rm -rf "$new"' EXIT
+    trap 'rm -rf "$new" "$stage.inputs.new"' EXIT
     rm -rf "$new" "$stage.old"
     {% for step in slurm_stage_steps[slurm_stage_component] %}
     {{ step }} >> build.log 2>&1
@@ -43,9 +48,14 @@
     [ -e "$new"{{ path | quote }} ] || { echo {{ ('not installed: ' ~ path) | quote }} >&2; missing=1; }
     {% endfor %}
     [ "$missing" -eq 0 ]
+    # The archive was packed from the stage this replaces. Until the new
+    # inputs are recorded, the stage counts as built from other inputs.
+    rm -f {{ slurm_build_archive | quote }} {{ (slurm_build_archive ~ '.inputs') | quote }} "$stage.inputs"
     if [ -e "$stage" ]; then mv "$stage" "$stage.old"; fi
     mv "$new" "$stage"
-    rm -rf "$stage.old" {{ slurm_build_archive | quote }}
+    printf '%s\n' {{ slurm_build_stage_inputs[slurm_stage_component] | to_json(sort_keys=True) | quote }} > "$stage.inputs.new"
+    mv "$stage.inputs.new" "$stage.inputs"
+    rm -rf "$stage.old"
   args:
     chdir: "{{ slurm_stage_chdir[slurm_stage_component] }}"
   changed_when: true

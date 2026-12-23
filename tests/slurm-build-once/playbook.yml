@@ -23,14 +23,27 @@
         msg: test_builder_fails is set
       when: slurm_is_build_host and test_builder_fails | default(false) | bool
 
+    - name: find the staged builds to build again, as build.yml does
+      include_role:
+        name: slurm
+        tasks_from: build-stage-check
+      when: slurm_is_build_host
+
+    # What the test asks to stage, plus every stage build-stage-check.yml
+    # found out of date, which the role would build and stage again
+    # (test_skip_restage leaves those out, as a broken check would).
     - name: stage the components on the build host
       include_role:
         name: slurm
         tasks_from: build-stage
       vars:
         slurm_stage_component: "{{ item }}"
-      loop: "{{ test_stage_components | default(['hwloc', 'pmix', 'slurm']) }}"
-      when: slurm_is_build_host and test_stage | default(false) | bool
+      loop: [hwloc, pmix, slurm]
+      when: >-
+        slurm_is_build_host
+        and ((test_stage | default(false) | bool
+              and item in test_stage_components | default(['hwloc', 'pmix', 'slurm']))
+             or (item in slurm_build_stale_stages and not test_skip_restage | default(false) | bool))
 
     - name: mark the hosts that reached the distribution step
       file:

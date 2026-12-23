@@ -15,16 +15,10 @@
     pmix_build: no
   when: pmix_info_version.stdout == pmix_ver_alt and not pmix_force_rebuild
 
-- name: check the staged pmix build
-  stat:
-    path: "{{ slurm_build_stage_dir }}/pmix{{ pmix_install_prefix }}/include/pmix_version.h"
-  register: pmix_staged
-  when: slurm_build_once and slurm_is_build_host
-
 - name: build pmix again to stage it for the other hosts
   set_fact:
     pmix_build: yes
-  when: slurm_build_once and slurm_is_build_host and not pmix_staged.stat.exists
+  when: slurm_build_once and slurm_is_build_host and 'pmix' in slurm_build_stale_stages
 
 - name: leave the pmix build to the build host
   set_fact:
@@ -73,6 +67,7 @@
     - pmix
   when: ansible_os_family == 'RedHat'
   failed_when: false
+
 
 - name: when building, try to uninstall first before downloading source
   when: pmix_build

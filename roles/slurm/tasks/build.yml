@@ -17,6 +17,10 @@
     slurm_is_build_host: "{{ (not slurm_build_once) or inventory_hostname == slurm_build_host_resolved }}"
     slurm_install_from_build_host: false
 
+- name: find the staged builds that this run must build again
+  include_tasks: build-stage-check.yml
+  when: slurm_build_once and slurm_is_build_host
+
 - name: configure alternative library path
   template:
     src: etc/ld.so.conf.d/slurm.conf.j2
@@ -71,18 +75,10 @@
     slurm_downgrade: yes
   when: slurmd_reported_version.stdout and slurmd_reported_version.stdout is version(slurm_version, '>')
 
-- name: check the staged slurm build
-  stat:
-    # build-stage.yml publishes a stage only when it is complete, units
-    # included.
-    path: "{{ slurm_build_stage_dir }}/slurm{{ slurm_build_dir }}/etc/slurmd.service"
-  register: slurm_staged
-  when: slurm_build_once and slurm_is_build_host
-
 - name: build slurm again to stage it for the other hosts
   set_fact:
     slurm_build: yes
-  when: slurm_build_once and slurm_is_build_host and not slurm_staged.stat.exists
+  when: slurm_build_once and slurm_is_build_host and 'slurm' in slurm_build_stale_stages
 
 # service-files.yml copies the systemd units from the build tree on every run.
 # A host that already has the right Slurm version but never received that
@@ -156,6 +152,7 @@
     - slurm
   when: ansible_os_family == 'RedHat'
   failed_when: false
+
 
 - name: gather service facts
   ansible.builtin.service_facts:
