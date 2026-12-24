@@ -17,9 +17,18 @@
           skip: true
 
     # Everything that decides what the build host compiles or where it
-    # installs. The other hosts get exactly what the build host built, so
-    # their settings must be the same.
+    # installs, including the source each component is built from. The other
+    # hosts get exactly what the build host built, so their settings must be
+    # the same.
     - name: record the build host and the build settings of each host
+      vars:
+        # The configured source of each component without the user name,
+        # password, query or fragment a URL may carry: the stage records it on
+        # the build host and a mismatch message may show it.
+        slurm_build_sources: >-
+          {{ dict(['hwloc', 'pmix', 'slurm'] | zip([hwloc_src_url, pmix_src_url, slurm_src_url]
+             | map('regex_replace', '^([^:/?#]+://)[^/?#]*@', '\1')
+             | map('regex_replace', '[?#].*$', ''))) }}
       set_fact:
         slurm_build_host_resolved: "{{ slurm_build_host }}"
         # Set by the build host in build-once.yml once this run's archive is
@@ -31,25 +40,30 @@
           distribution_version: "{{ ansible_distribution_version }}"
           architecture: "{{ ansible_architecture }}"
           slurm_version: "{{ slurm_version }}"
+          slurm_source: "{{ slurm_build_sources.slurm }}"
           slurm_install_prefix: "{{ slurm_install_prefix }}"
           slurm_build_dir: "{{ slurm_build_dir }}"
           slurm_pam_lib_dir: "{{ slurm_pam_lib_dir }}"
           slurm_configure: "{{ slurm_configure_nvml if slurm_autodetect_nvml | bool else slurm_configure }}"
           nvml: "{{ slurm_autodetect_nvml | bool }}"
           lua: "{{ slurm_build_lua | bool }}"
-          hwloc: "{{ [hwloc_version, hwloc_install_prefix, hwloc_configure] if slurm_include_hwloc | bool else false }}"
-          pmix: "{{ [pmix_version, pmix_install_prefix, pmix_configure] if slurm_include_pmix | bool else false }}"
+          hwloc: >-
+            {{ [hwloc_version, hwloc_install_prefix, hwloc_configure, slurm_build_sources.hwloc]
+               if slurm_include_hwloc | bool else false }}
+          pmix: >-
+            {{ [pmix_version, pmix_install_prefix, pmix_configure, slurm_build_sources.pmix]
+               if slurm_include_pmix | bool else false }}
           required_files: "{{ slurm_build_required_files }}"
 
     # What each component's stage is built from. build-stage.yml records it
     # next to every stage it publishes and build-stage-check.yml compares it
-    # with this run's, so a stage of other versions or settings is built again
-    # instead of being sent to the other hosts.
+    # with this run's, so a stage of other versions, sources or settings is
+    # built again instead of being sent to the other hosts.
     #
     # A component's inputs include those of the components it links against
     # (hwloc for PMIx, hwloc and PMIx for Slurm). Their install prefixes in
-    # the configure lines stay the same when their version changes, so
-    # without this a new PMIx would be sent with a Slurm mpi_pmix plugin
+    # the configure lines stay the same when their version or source changes,
+    # so without this a new PMIx would be sent with a Slurm mpi_pmix plugin
     # built against the old one.
     - name: record what each component of the build is staged from
       set_fact:
@@ -62,6 +76,7 @@
           slurm:
             platform: "{{ slurm_build_platform }}"
             version: "{{ slurm_build_settings.slurm_version }}"
+            source: "{{ slurm_build_settings.slurm_source }}"
             install_prefix: "{{ slurm_build_settings.slurm_install_prefix }}"
             build_dir: "{{ slurm_build_settings.slurm_build_dir }}"
             pam_lib_dir: "{{ slurm_build_settings.slurm_pam_lib_dir }}"

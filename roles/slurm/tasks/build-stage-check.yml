@@ -1,7 +1,7 @@
 ---
 # slurm_build_once, on the build host: list the components whose published
 # stage was not built from this run's inputs (slurm_build_stage_inputs: the
-# version, install prefix and configure line, the OS release and
+# version, source, install prefix and configure line, the OS release and
 # architecture, the files a complete build must contain, and the inputs of
 # the components it links against). build-stage.yml records those
 # inputs next to every stage it publishes. hwloc.yml, pmix.yml and build.yml

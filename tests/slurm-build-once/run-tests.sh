@@ -424,6 +424,23 @@ case_new_hwloc_restages_pmix_and_slurm() {
   check "Slurm is staged again" staged_build_is slurm 2
 }
 
+# The same Slurm version from a site-patched tarball.
+case_new_source_of_the_same_version_restages() {
+  stage
+  FAKE_MAKE_BUILD=2 play -e slurm_src_url=https://mirror.example/slurm-site-patched.tar.bz2
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "Slurm is staged again" staged_build_is slurm 2
+  check "hwloc is not staged again" staged_build_is hwloc 1
+  check "PMIx is not staged again" staged_build_is pmix 1
+}
+
+case_source_credentials_are_not_recorded() {
+  stage -e '{"slurm_src_url": "https://site:s3cret@mirror.example/slurm.tar.bz2?token=s3cret#s3cret"}'
+  check "the staging run succeeds" [ "$rc" -eq 0 ]
+  check "the stage records the source" contains "$W/builder/stage/slurm.inputs" '"https://mirror.example/slurm.tar.bz2"'
+  check "the stage records no credentials" not_contains "$W/builder/stage/slurm.inputs" s3cret
+}
+
 # ---------------------------------------------------------------- packages
 
 # node1 runs the distribution's packages and has never had the archive. It
@@ -527,6 +544,12 @@ case_preflight_nvml_differs() {
   play
   preflight_fails "node1: "
   check "NVML is named as the difference" contains "$W/log" "nvml True instead of False"
+}
+
+case_preflight_source_differs() {
+  hosts+=("node2: {slurm_src_url: 'https://site:s3cret@mirror.example/slurm-site-patched.tar.bz2'}")
+  play
+  preflight_fails "node2: slurm_source"
 }
 
 case_preflight_missing_nvml_header_stops_every_host() {
