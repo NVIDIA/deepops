@@ -390,6 +390,40 @@ case_stage_of_other_inputs_is_not_packed() {
   check "the distribution packages are kept" packages_kept
 }
 
+# ---------------------------------------------------------------- stage inputs
+
+# staged_build_is <component> <build>: the published stage of the component
+# holds that build of fake make.
+staged_build_is() {
+  local file
+  case $1 in
+    hwloc) file=$W/builder/stage/hwloc$R/opt/deepops/hwloc/bin/hwloc-info ;;
+    pmix) file=$W/builder/stage/pmix$R/opt/deepops/pmix/lib/libpmix.so ;;
+    slurm) file=$W/builder/stage/slurm$P/sbin/slurmd ;;
+  esac
+  [ "$(cat "$file" 2>/dev/null)" = "install $2" ]
+}
+
+# Only PMIx changes. Its install prefix, and so Slurm's configure line, stay
+# the same, but Slurm's mpi_pmix plugin was built against the old PMIx.
+case_new_pmix_restages_slurm_but_not_hwloc() {
+  stage
+  FAKE_MAKE_BUILD=2 play -e pmix_version=4.2.9
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "PMIx is staged again" staged_build_is pmix 2
+  check "Slurm is staged again" staged_build_is slurm 2
+  check "hwloc is not staged again" staged_build_is hwloc 1
+}
+
+case_new_hwloc_restages_pmix_and_slurm() {
+  stage
+  FAKE_MAKE_BUILD=2 play -e hwloc_version=2.11.2
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "hwloc is staged again" staged_build_is hwloc 2
+  check "PMIx is staged again" staged_build_is pmix 2
+  check "Slurm is staged again" staged_build_is slurm 2
+}
+
 # ---------------------------------------------------------------- packages
 
 # node1 runs the distribution's packages and has never had the archive. It

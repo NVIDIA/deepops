@@ -45,20 +45,20 @@
     # next to every stage it publishes and build-stage-check.yml compares it
     # with this run's, so a stage of other versions or settings is built again
     # instead of being sent to the other hosts.
+    #
+    # A component's inputs include those of the components it links against
+    # (hwloc for PMIx, hwloc and PMIx for Slurm). Their install prefixes in
+    # the configure lines stay the same when their version changes, so
+    # without this a new PMIx would be sent with a Slurm mpi_pmix plugin
+    # built against the old one.
     - name: record what each component of the build is staged from
       set_fact:
         slurm_build_components: >-
           {{ (['hwloc'] if slurm_include_hwloc | bool else [])
              + (['pmix'] if slurm_include_pmix | bool else []) + ['slurm'] }}
         slurm_build_stage_inputs:
-          hwloc:
-            platform: "{{ slurm_build_platform }}"
-            build: "{{ slurm_build_settings.hwloc }}"
-            files: "{{ slurm_build_settings.required_files.hwloc }}"
-          pmix:
-            platform: "{{ slurm_build_platform }}"
-            build: "{{ slurm_build_settings.pmix }}"
-            files: "{{ slurm_build_settings.required_files.pmix }}"
+          hwloc: "{{ slurm_build_hwloc_inputs }}"
+          pmix: "{{ slurm_build_pmix_inputs }}"
           slurm:
             platform: "{{ slurm_build_platform }}"
             version: "{{ slurm_build_settings.slurm_version }}"
@@ -69,10 +69,21 @@
             nvml: "{{ slurm_build_settings.nvml }}"
             lua: "{{ slurm_build_settings.lua }}"
             files: "{{ slurm_build_settings.required_files.slurm }}"
+            hwloc: "{{ slurm_build_hwloc_inputs }}"
+            pmix: "{{ slurm_build_pmix_inputs }}"
       vars:
         slurm_build_platform: >-
           {{ [slurm_build_settings.distribution, slurm_build_settings.distribution_version,
               slurm_build_settings.architecture] }}
+        slurm_build_hwloc_inputs:
+          platform: "{{ slurm_build_platform }}"
+          build: "{{ slurm_build_settings.hwloc }}"
+          files: "{{ slurm_build_settings.required_files.hwloc }}"
+        slurm_build_pmix_inputs:
+          platform: "{{ slurm_build_platform }}"
+          build: "{{ slurm_build_settings.pmix }}"
+          files: "{{ slurm_build_settings.required_files.pmix }}"
+          hwloc: "{{ slurm_build_hwloc_inputs }}"
 
     - name: check that every host names the same build host
       assert:
