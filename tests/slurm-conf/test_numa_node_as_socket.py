@@ -4,8 +4,11 @@
 The role template is rendered in memory with fixture facts. No host is
 contacted and nothing is written.
 """
+import json
 import os
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 from ansible.errors import AnsibleError
@@ -20,6 +23,8 @@ TEMPLATE = (ROLE / "templates" / DEFAULTS["slurm_conf_template"]).read_text()
 # An HGX B300 node: 2 sockets of 64 cores, 4 NUMA nodes of 32 cores.
 TOPOLOGY = {"sockets": "2", "cores_per_socket": "64", "threads_per_core": "1",
             "logical_cpus": "128", "numa_nodes": "4"}
+FACT = ROOT / "roles/facts/files/topology.fact"
+LSCPU = "Thread(s) per core:  1\nCore(s) per socket:  64\nSocket(s):           2\n"
 
 
 class NumaNodeAsSocket(unittest.TestCase):
@@ -63,6 +68,35 @@ class NumaNodeAsSocket(unittest.TestCase):
             with self.subTest(numa_nodes=topology.get("numa_nodes")):
                 with self.assertRaisesRegex(AnsibleError, "fact of node01 has no NUMA node count"):
                     self.render(topology=topology, slurm_numa_node_as_socket=True)
+
+
+class TopologyFact(unittest.TestCase):
+    def numa_nodes(self, summary, nodes):
+        """Run the fact with stubs: lscpu prints summary, or nodes for --parse=NODE."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = Path(tmp)
+            (stubs / "summary").write_text(summary)
+            (stubs / "parse").write_text("# Node\n" + "".join(f"{node}\n" for node in nodes))
+            (stubs / "lscpu").write_text('#!/bin/sh\nd=$(dirname "$0")\n'
+                                         '[ "$1" = --parse=NODE ] && exec cat "$d/parse"\n'
+                                         'exec cat "$d/summary"\n')
+            (stubs / "lspci").write_text("#!/bin/sh\n")
+            for stub in ("lscpu", "lspci"):
+                (stubs / stub).chmod(0o755)
+            env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"}
+            result = subprocess.run(["bash", str(FACT)], env=env, capture_output=True,
+                                    text=True, check=True)
+        return json.loads(result.stdout)["cpu_topology"]["numa_nodes"]
+
+    def test_counts_the_numa_nodes_that_hold_cpus(self):
+        # The summary also counts a NUMA node without CPUs (memory only, such
+        # as CXL memory), which slurmd does not count as a socket.
+        summary = LSCPU + "NUMA node(s):        5\n"
+        nodes = [node for node in "0123" for _ in range(32)]
+        self.assertEqual(self.numa_nodes(summary, nodes), "4")
+
+    def test_no_numa_node_reported_gives_zero(self):
+        self.assertEqual(self.numa_nodes(LSCPU, [""] * 128), "0")
 
 
 if __name__ == "__main__":
