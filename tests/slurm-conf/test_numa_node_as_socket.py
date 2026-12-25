@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import unittest
 
+from ansible.errors import AnsibleError
 from ansible.parsing.dataloader import DataLoader
 from ansible.template import Templar
 import yaml
@@ -51,8 +52,17 @@ class NumaNodeAsSocket(unittest.TestCase):
 
     def test_fact_without_numa_nodes_keeps_the_lscpu_sockets(self):
         topology = {k: v for k, v in TOPOLOGY.items() if k != "numa_nodes"}
-        node = self.node(self.render(topology=topology, slurm_numa_node_as_socket=True))
+        node = self.node(self.render(topology=topology))
         self.assertEqual((node["Sockets"], node["CoresPerSocket"]), ("2", "64"))
+
+    def test_node_without_numa_node_count_fails(self):
+        # SlurmdParameters applies to every node, so physical sockets for
+        # one node would not match what its slurmd reports.
+        missing = {k: v for k, v in TOPOLOGY.items() if k != "numa_nodes"}
+        for topology in (missing, {**TOPOLOGY, "numa_nodes": "0"}):
+            with self.subTest(numa_nodes=topology.get("numa_nodes")):
+                with self.assertRaisesRegex(AnsibleError, "fact of node01 has no NUMA node count"):
+                    self.render(topology=topology, slurm_numa_node_as_socket=True)
 
 
 if __name__ == "__main__":
