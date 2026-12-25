@@ -435,6 +435,14 @@ print(json.dumps({"case_services": services, "slurm_remove_ssh_unit": "ssh.servi
     ran="$(printf '%s\n' "$out" | grep -o 'HANDLER-RAN [^"]*' | sed 's/^HANDLER-RAN //' | paste -sd, -)"
 }
 
+# $1 = task name; prints how that task ended in the last run_play: ok,
+# changed, skipping or fatal (nothing if it did not run at all)
+task_status() {
+    printf '%s\n' "$out" | awk -v t="TASK [$1]" '
+        index($0, t) == 1 { found = 1; next }
+        found && /^(ok|changed|skipping|fatal):/ { sub(/:.*/, ""); print; exit }'
+}
+
 # $1 = case name; reports the status, the handlers that ran and the errors
 play_failed() {
     no "$1" "rc=$rc ran='$ran': $(printf '%s\n' "$out" | grep -E 'fatal|ERROR' | head -3 | tr '\n' ' ')"
@@ -444,16 +452,17 @@ echo "host settings"
 if ! command -v ansible-playbook > /dev/null; then
     skip "host settings" "ansible-playbook not found"
 else
-    # lineinfile with state: absent leaves a missing file alone, so a host
-    # without /etc/default/grub needs no check before it.
+    # Controllers and hosts booted with systemd-boot can lack /etc/default/grub.
     d="$(new_case grub-missing)"
     mkdir -p "$d/root/etc"
     prepare_play "$d" /etc/default/grub update-grub
     run_play "$d" systemd-logind.service=running
-    if [ "$rc" -eq 0 ] && [ ! -e "$d/root/etc/default/grub" ] && [ ! -e "$d/grub.log" ]; then
-        ok "no /etc/default/grub: nothing changes and update-grub does not run"
+    status="$(task_status 'remove the cgroup options from the kernel command line')"
+    if [ "$rc" -eq 0 ] && [ "$status" = skipping ] && [ ! -e "$d/root/etc/default/grub" ] \
+        && [ ! -e "$d/grub.log" ]; then
+        ok "no /etc/default/grub: the edit is skipped and update-grub does not run"
     else
-        play_failed "no /etc/default/grub: nothing changes and update-grub does not run"
+        play_failed "no /etc/default/grub: the edit is skipped and update-grub does not run (edit: '$status')"
     fi
 
     d="$(new_case grub)"

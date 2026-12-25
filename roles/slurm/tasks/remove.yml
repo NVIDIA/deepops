@@ -269,12 +269,21 @@
     state: absent
   when: slurm_remove_munge | bool
 
+# Controllers and hosts booted with systemd-boot can lack /etc/default/grub.
+# lineinfile would leave a missing file alone, but skip it explicitly, as with
+# the PAM files and logind.conf.
+- name: look for /etc/default/grub
+  stat:
+    path: /etc/default/grub
+  register: slurm_remove_default_grub
+
 - name: remove the cgroup options from the kernel command line
   lineinfile:
     dest: /etc/default/grub
     line: 'GRUB_CMDLINE_LINUX="${GRUB_CMDLINE_LINUX} cgroup_enable=memory swapaccount=1"'
     state: absent
   register: slurm_remove_grub
+  when: slurm_remove_default_grub.stat.exists
 
 - name: update grub
   command: "{{ 'grub2-mkconfig -o /boot/grub2/grub.cfg' if ansible_os_family == 'RedHat' else 'update-grub' }}"
