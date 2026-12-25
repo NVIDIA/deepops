@@ -21,6 +21,9 @@ on:
       - '.github/workflows/airgap-tests.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # bundle.sh and serve.sh. The serve.sh cases need root, Ubuntu and the _apt
   # user, which the container gives; it has no docker, as serve.sh expects.
