@@ -55,6 +55,15 @@ class NumaNodeAsSocket(unittest.TestCase):
         # What "slurmd -C --parameters=numa_node_as_socket" reported on those nodes.
         self.assertEqual((node["Sockets"], node["CoresPerSocket"], node["Procs"]), ("4", "32", "128"))
 
+    def test_option_given_as_a_string(self):
+        # -e slurm_numa_node_as_socket=false passes the string "false".
+        for value, enabled, expected in (("false", False, ("2", "64")), ("true", True, ("4", "32"))):
+            with self.subTest(slurm_numa_node_as_socket=value):
+                rendered = self.render(slurm_numa_node_as_socket=value)
+                self.assertEqual("SlurmdParameters=numa_node_as_socket" in rendered, enabled)
+                node = self.node(rendered)
+                self.assertEqual((node["Sockets"], node["CoresPerSocket"]), expected)
+
     def test_smt2_numa_nodes_keep_every_cpu(self):
         topology = {**TOPOLOGY, "threads_per_core": "2", "logical_cpus": "256"}
         node = self.node(self.render(topology=topology, slurm_numa_node_as_socket=True))
