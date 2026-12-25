@@ -30,7 +30,11 @@
   become: yes
   tasks:
     - name: remove the NVIDIA driver
-      when: slurm_remove_driver | default(false) | bool
+      # The Slurm plays stop hosts that are not confirmed, but
+      # --start-at-task skips them. This condition applies even then.
+      when:
+        - slurm_remove_driver | default(false) | bool
+        - slurm_remove_confirm | default(false) | bool
       block:
         - name: look for the driver and for DGX OS
           stat:

@@ -168,6 +168,19 @@ expect_rc "option unset: exits 0" 0
 expect_not_called "option unset: nvidia.nvidia_driver does not run"
 expect_kept "option unset: the driver and its files stay" "$smi" "$modfile" "$override"
 
+echo "removal not confirmed"
+# The Slurm plays stop unconfirmed hosts, but --start-at-task skips them.
+for confirm in unset false; do
+    reset; installed
+    if [ "$confirm" = unset ]; then
+        play -e slurm_remove_driver=true
+    else
+        play -e slurm_remove_driver=true -e slurm_remove_confirm=false
+    fi
+    expect_not_called "slurm_remove_confirm $confirm: nvidia.nvidia_driver does not run"
+    expect_kept "slurm_remove_confirm $confirm: the driver and its files stay" "$smi" "$modfile" "$override"
+done
+
 echo "Ubuntu with the Canonical packages"
 reset; installed
 play -e slurm_remove_confirm=true -e slurm_remove_driver=true
