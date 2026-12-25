@@ -17,6 +17,9 @@ on:
       - '.github/workflows/slurm-prolog-epilog-tests.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # In an Ubuntu container, so the tasks see the same kind of host as a Slurm
   # node: a Debian-family system with python3-apt. language-pack-de-base gives
