@@ -77,6 +77,19 @@ converged; FAKE_SMI=training,all-ready run
 converged; FAKE_SMI=training run
 [ $rc -ne 0 ] && has "00000000:2A:00.0: In Progress / N/A" && [ "$(count nvidia-smi)" = "3" ] && pass "still training after all retries fails" || bad "still training after all retries fails (rc=$rc, probes=$(count nvidia-smi))"
 
+echo "# readiness from an ssh session that cannot see the GPUs (Slurm login setup)"
+converged; FAKE_SMI=all-ready FAKE_SSH_GUARD=1 run
+[ $rc -eq 0 ] && has "NVSwitch fabric is ready" && [ "$(count systemd-run)" = "1" ] && pass "rerun from a session without the GPUs checks the fabric outside it" || bad "rerun from a session without the GPUs (rc=$rc, systemd-run=$(count systemd-run))"
+
+converged; FAKE_SMI=one-failed FAKE_SSH_GUARD=1 run
+[ $rc -ne 0 ] && has "00000000:2A:00.0: Completed / Failure" && pass "a failed GPU is still reported from a session without the GPUs" || bad "failed GPU from a session without the GPUs (rc=$rc)"
+
+converged; FAKE_SMI=all-ready FAKE_SMI_RC=3 FAKE_SSH_GUARD=1 run
+[ $rc -ne 0 ] && has "nvidia-smi -q exited with 3" && pass "the exit status of nvidia-smi survives the transient unit" || bad "exit status through the transient unit (rc=$rc)"
+
+converged; FAKE_SMI=all-ready FAKE_SSH_GUARD=1 run --check
+[ $rc -eq 0 ] && has "NVSwitch fabric is ready" && pass "dry run from a session without the GPUs checks the fabric" || bad "dry run from a session without the GPUs (rc=$rc)"
+
 echo "# check mode: read-only probes run, nothing is required before it exists"
 host -; FAKE_SMI=not-started run --check
 [ $rc -eq 0 ] && has "no NVIDIA driver is loaded yet" && pass "dry run on a new host without a driver passes" || bad "dry run on a new host without a driver passes (rc=$rc)"

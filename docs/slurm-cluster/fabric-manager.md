@@ -95,7 +95,10 @@ problem GPU, for example:
 NVSwitch fabric is not ready: 00000000:2A:00.0: Completed / Failure
 ```
 
-The parsing lives in `roles/nvidia_fabric_manager/filter_plugins/`.
+The role runs `nvidia-smi` in a transient unit (`systemd-run --wait --pipe`),
+as the driver and CUDA playbooks do, so the check also works on nodes where the
+Slurm login setup hides the GPUs from SSH sessions. The parsing lives in
+`roles/nvidia_fabric_manager/filter_plugins/`.
 
 ## Dry runs
 
@@ -125,4 +128,4 @@ bash tests/nvidia-fabric-manager/run-tests.sh
 
 The unit tests feed recorded `nvidia-smi -q` output to the filters. The
 harness runs the role against localhost with fake `apt` and `systemd` modules
-and a fake `nvidia-smi`.
+and a fake `nvidia-smi` and `systemd-run`.

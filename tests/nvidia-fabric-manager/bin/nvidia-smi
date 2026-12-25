@@ -4,7 +4,9 @@
 FAKE_SMI is a comma-separated list of fixture names (fixtures/<name>.txt). Each
 call prints the next one and the last repeats, so "training,all-ready" models
 a fabric that finishes training on the second probe. FAKE_SMI_RC sets the exit
-code. Every call is logged to $FAKE_STATE/calls.log.
+code. FAKE_SSH_GUARD=1 models an ssh session that the Slurm login setup keeps
+away from the GPU devices: nvidia-smi then finds no GPU, as it does on such a
+node. Every call is logged to $FAKE_STATE/calls.log.
 """
 import os
 import sys
@@ -16,6 +18,9 @@ with open(os.path.join(state, "calls.log"), "a") as log:
 if sys.argv[1:] != ["-q"]:
     sys.stderr.write("fake nvidia-smi only supports -q\n")
     sys.exit(2)
+if os.environ.get("FAKE_SSH_GUARD") == "1":
+    print("No devices were found")
+    sys.exit(6)
 
 names = os.environ.get("FAKE_SMI", "all-ready").split(",")
 counter = os.path.join(state, "smi.count")

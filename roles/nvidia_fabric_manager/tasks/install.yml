@@ -90,13 +90,19 @@
 # own, the GPU count and the exit code of nvidia-smi itself. It stops waiting
 # early once the answer cannot change (a GPU failed or has no fabric data).
 # Read-only, so a dry run on a converged host checks the fabric too.
+# nvidia-smi runs in a transient unit, like the test in the driver and CUDA
+# playbooks: on nodes where the Slurm login setup hides GPUs from ssh sessions,
+# a command over the Ansible connection sees no GPU. With --wait --pipe,
+# systemd-run passes on the stdout and the exit status of nvidia-smi.
 - name: check the NVSwitch fabric
   when: >-
     not nvidia_fabric_manager_pending
     and not (ansible_check_mode and nvidia_fabric_manager_service is changed)
   block:
     - name: wait for the NVSwitch fabric on every GPU
-      command: nvidia-smi -q
+      command: >-
+        systemd-run --wait --pipe --collect --quiet --
+        nvidia-smi -q
       register: nvidia_fabric_manager_smi
       changed_when: false
       failed_when: false

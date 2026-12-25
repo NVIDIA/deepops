@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Fake systemd-run: "systemd-run --wait --pipe --collect --quiet -- CMD".
+
+A transient unit started by systemd is not part of the ssh session, so the
+command runs with FAKE_SSH_GUARD cleared (see the fake nvidia-smi). Like the
+real one with --wait --pipe, it passes on the command's stdout and exit status.
+Without --wait or --pipe the real one returns before the command has run and
+shows none of its output, so the fake refuses that. Calls are logged to
+$FAKE_STATE/calls.log.
+"""
+import os
+import sys
+
+args = sys.argv[1:]
+if "--" not in args:
+    sys.stderr.write("fake systemd-run needs -- before the command\n")
+    sys.exit(2)
+split = args.index("--")
+options, command = args[:split], args[split + 1:]
+with open(os.path.join(os.environ["FAKE_STATE"], "calls.log"), "a") as log:
+    log.write("systemd-run %s\n" % " ".join(options))
+unknown = [o for o in options if o not in ("--wait", "--pipe", "--collect", "--quiet")]
+if unknown or "--wait" not in options or "--pipe" not in options or not command:
+    sys.stderr.write("fake systemd-run only supports --wait --pipe [--collect] [--quiet] -- CMD\n")
+    sys.exit(2)
+env = dict(os.environ)
+env.pop("FAKE_SSH_GUARD", None)
+os.execvpe(command[0], command, env)
