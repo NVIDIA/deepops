@@ -1,0 +1,292 @@
+---
+# slurm_build_once: the build host packs what it built (staged with DESTDIR by
+# build-stage.yml) into one archive; the other hosts unpack it instead of
+# compiling.
+#
+# The archive goes through a directory on the Ansible controller that only
+# this run uses. Before a host removes anything of its old installation, it
+# checks its copy against the digest the build host reported in this run and
+# for every file in slurm_build_required_files. Each host records the digest
+# it installed, so a rerun skips hosts that already have this archive, while
+# a rebuilt archive of the same versions still reaches every host.
+
+- name: copy the build to the other hosts
+  block:
+    - name: make the staging directories
+      file:
+        path: "{{ slurm_build_stage_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [hwloc, pmix, slurm]
+      when: slurm_is_build_host
+
+    - name: check for the build archive
+      stat:
+        path: "{{ slurm_build_archive }}"
+        get_checksum: false
+      register: slurm_build_archive_stat
+      when: slurm_is_build_host
+
+    # Hosts that unpack the archive have no build tree to run "make uninstall"
+    # from, so the archive carries the list of every file it installs.
+    - name: list the files in the build archive
+      shell: |
+        set -o pipefail
+        manifest={{ slurm_build_stage_dir }}/slurm{{ slurm_build_manifest }}
+        # Outside the staged trees, so find does not list it.
+        new={{ slurm_build_stage_dir }}/installed-files.txt.new
+        mkdir -p "$(dirname "$manifest")"
+        { for d in hwloc pmix slurm; do
+            (cd {{ slurm_build_stage_dir }}/$d && find . ! -type d ! -path ".{{ slurm_build_manifest }}")
+          done | sed 's|^\./|/|'
+          echo {{ slurm_build_manifest }}
+        } | sort -u > "$new"
+        if cmp -s "$new" "$manifest"; then
+          rm -f "$new"
+        else
+          mv "$new" "$manifest"
+          echo changed
+        fi
+      args:
+        executable: /bin/bash
+      register: slurm_build_manifest_list
+      changed_when: "'changed' in slurm_build_manifest_list.stdout"
+      when: slurm_is_build_host
+
+    - name: keep the file list on the build host too
+      copy:
+        src: "{{ slurm_build_stage_dir }}/slurm{{ slurm_build_manifest }}"
+        dest: "{{ slurm_build_manifest }}"
+        remote_src: yes
+        mode: "0644"
+      when: slurm_is_build_host
+
+    # build-stage.yml removes the archive whenever it publishes a new stage, so
+    # an existing archive was packed from the current stages. A changed file
+    # list changes the slurm stage, so it is packed again.
+    - name: pack the build for the other hosts
+      shell: |
+        set -eu
+        archive={{ slurm_build_archive | quote }}
+        trap 'rm -f "$archive.tmp"' EXIT
+        tar -czf "$archive.tmp" \
+          -C {{ (slurm_build_stage_dir ~ '/hwloc') | quote }} . \
+          -C {{ (slurm_build_stage_dir ~ '/pmix') | quote }} . \
+          -C {{ (slurm_build_stage_dir ~ '/slurm') | quote }} .
+        mv "$archive.tmp" "$archive"
+      changed_when: true
+      when:
+        - slurm_is_build_host
+        - not slurm_build_archive_stat.stat.exists or slurm_build_manifest_list is changed
+
+    - name: read the digest of the build archive
+      stat:
+        path: "{{ slurm_build_archive }}"
+        checksum_algorithm: sha256
+      register: slurm_build_archive_packed
+      failed_when: not slurm_build_archive_packed.stat.exists
+      when: slurm_is_build_host
+
+    - name: keep the digest of the build archive
+      set_fact:
+        slurm_build_archive_digest: "{{ slurm_build_archive_packed.stat.checksum }}"
+      when: slurm_is_build_host
+
+    - name: read the digest of the build this host installed last
+      slurp:
+        src: "{{ slurm_build_installed_digest_file }}"
+      register: slurm_build_installed
+      failed_when: false
+      when: not slurm_is_build_host
+
+    # A host needs the archive if the version checks say so, or if it did not
+    # install this very archive last time. Without a digest from the build host
+    # (it failed before this point), every other host takes the install path
+    # and stops there before changing anything.
+    - name: decide whether this host needs the build archive
+      set_fact:
+        slurm_install_from_build_host: >-
+          {{ slurm_install_from_build_host | bool
+             or (slurm_build_installed.content | default('') | b64decode | trim)
+                != hostvars[slurm_build_host_resolved].slurm_build_archive_digest | default('') }}
+      when: not slurm_is_build_host
+
+    - name: make a private transfer directory on the Ansible controller
+      tempfile:
+        state: directory
+        prefix: deepops-slurm-build.
+      register: slurm_build_transfer
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: fetch the build archive to the controller
+      fetch:
+        src: "{{ slurm_build_archive }}"
+        dest: "{{ slurm_build_transfer.path }}/{{ slurm_build_archive | basename }}"
+        flat: true
+        fail_on_missing: true
+        validate_checksum: true
+      register: slurm_build_fetch
+      when:
+        - slurm_is_build_host
+        - ansible_play_hosts | map('extract', hostvars, 'slurm_install_from_build_host') | map('bool') | select | list | length > 0
+
+    - name: check the fetched archive against the build host's digest
+      stat:
+        path: "{{ slurm_build_transfer.path }}/{{ slurm_build_archive | basename }}"
+        checksum_algorithm: sha256
+      register: slurm_build_fetched
+      failed_when: >-
+        not slurm_build_fetched.stat.exists
+        or slurm_build_fetched.stat.checksum != slurm_build_archive_digest
+      delegate_to: localhost
+      become: false
+      when: slurm_build_fetch is not skipped
+
+    - name: offer the fetched archive to the other hosts
+      set_fact:
+        slurm_build_artifact_sha256: "{{ slurm_build_archive_digest }}"
+      when: slurm_build_fetched is not skipped
+
+    - name: install the build host's hwloc, PMIx and Slurm
+      when: not slurm_is_build_host and slurm_install_from_build_host | bool
+      vars:
+        slurm_build_expected_sha256: "{{ hostvars[slurm_build_host_resolved].slurm_build_artifact_sha256 | default('') }}"
+        slurm_build_copy: "{{ slurm_build_unpack_dir.path }}/{{ slurm_build_archive | basename }}"
+      block:
+        - name: check that the build host delivered an archive in this run
+          assert:
+            that: slurm_build_expected_sha256 | length == 64
+            fail_msg: >-
+              {{ slurm_build_host_resolved }} did not deliver a build archive in this run
+              (it failed or its fetch did not complete). The Slurm installed on
+              {{ inventory_hostname }} was left as it is.
+            quiet: true
+
+        - name: make a private directory for the build archive
+          tempfile:
+            state: directory
+            prefix: deepops-slurm-unpack.
+          register: slurm_build_unpack_dir
+
+        - name: copy the build archive to this host
+          copy:
+            src: "{{ slurm_build_transfer.path }}/{{ slurm_build_archive | basename }}"
+            dest: "{{ slurm_build_copy }}"
+            mode: "0600"
+
+        - name: check the copy against the build host's digest
+          stat:
+            path: "{{ slurm_build_copy }}"
+            checksum_algorithm: sha256
+          register: slurm_build_copied
+          failed_when: slurm_build_copied.stat.checksum | default('') != slurm_build_expected_sha256
+
+        - name: list the build archive  # noqa command-instead-of-module
+          command: tar -tzf {{ slurm_build_copy | quote }}
+          register: slurm_build_archive_members
+          changed_when: false
+
+        - name: check that the build archive is complete before replacing anything
+          assert:
+            that: slurm_build_archive_missing | length == 0
+            fail_msg: >-
+              The build archive lacks {{ slurm_build_archive_missing | join(', ') }}.
+              The Slurm installed on {{ inventory_hostname }} was left as it is.
+            quiet: true
+          vars:
+            slurm_build_archive_missing: >-
+              {{ (slurm_build_required_files.hwloc + slurm_build_required_files.pmix + slurm_build_required_files.slurm)
+                 | map('regex_replace', '^/*', './') | difference(slurm_build_archive_members.stdout_lines) }}
+
+        # Same as the build path does before "make install": drop plugins of the old version.
+        - name: remove old slurm plugin dir before unpacking
+          file:
+            path: "{{ slurm_install_prefix }}/lib/slurm"
+            state: absent
+
+        - name: record the top-level directory symlinks before unpacking
+          stat:
+            path: "{{ item }}"
+          loop: "{{ slurm_build_symlink_guard }}"
+          register: slurm_build_links_before
+
+        - name: unpack the build archive
+          unarchive:
+            src: "{{ slurm_build_copy }}"
+            remote_src: true
+            dest: /
+            extra_opts:
+              - --no-overwrite-dir
+              # Follow existing directory symlinks (/lib -> usr/lib on merged-/usr
+              # systems). Without this, tar replaces /lib with a real directory that
+              # only holds the PAM modules, and the node fails to boot.
+              - --keep-directory-symlink
+          register: slurm_build_unpacked
+          notify:
+            - restart slurmd
+            - restart slurmdbd
+            - restart slurmctld
+
+        - name: record the top-level directory symlinks after unpacking
+          stat:
+            path: "{{ item }}"
+          loop: "{{ slurm_build_symlink_guard }}"
+          register: slurm_build_links_after
+
+        - name: check that unpacking kept the directory symlinks
+          assert:
+            that:
+              - item.1.stat.islnk | default(false)
+            fail_msg: >-
+              {{ item.0.item }} was a symlink before unpacking and is not any more.
+              The node will not boot until it is restored.
+            quiet: true
+          loop: "{{ slurm_build_links_before.results | zip(slurm_build_links_after.results) | list }}"
+          loop_control:
+            label: "{{ item.0.item }}"
+          when: item.0.stat.islnk | default(false)
+
+        - name: check that the build archive carried the systemd units and the file list
+          stat:
+            path: "{{ item }}"
+          loop:
+            - "{{ slurm_build_dir }}/etc/slurmd.service"
+            - "{{ slurm_build_manifest }}"
+          register: slurm_build_unit
+          failed_when: not slurm_build_unit.stat.exists
+
+        - name: make the directory for the installed digest
+          file:
+            path: "{{ slurm_build_installed_digest_file | dirname }}"
+            state: directory
+            mode: "0755"
+
+        - name: record the digest of the installed build
+          copy:
+            content: "{{ slurm_build_expected_sha256 }}\n"
+            dest: "{{ slurm_build_installed_digest_file }}"
+            mode: "0644"
+
+      always:
+        - name: remove the private directory for the build archive
+          file:
+            path: "{{ slurm_build_unpack_dir.path }}"
+            state: absent
+          when: slurm_build_unpack_dir.path is defined
+
+    - name: update ld cache after unpacking
+      command: ldconfig
+      changed_when: true
+      when: slurm_build_unpacked is changed  # noqa no-handler
+
+  always:
+    - name: remove the private transfer directory on the Ansible controller
+      file:
+        path: "{{ slurm_build_transfer.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      run_once: true
+      when: slurm_build_transfer.path is defined

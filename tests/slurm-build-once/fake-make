@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stand-in for make in tests/slurm-build-once. It "installs" the files that
+# fake-make.conf (in the directory make runs from) lists for the target, under
+# DESTDIR, and writes FAKE_MAKE_BUILD into each so two builds differ.
+#   FAKE_MAKE_FAIL="t1 t2"  these targets exit 2
+#   FAKE_MAKE_SKIP="t1"     these targets exit 0 and install nothing
+# A target run with -C <dir> is named <basename of dir>:<target>.
+set -eu
+conf="$PWD/fake-make.conf"
+sub="" target="" destdir=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -C) sub=$(basename "$2"); shift 2 ;;
+    DESTDIR=*) destdir=${1#DESTDIR=}; shift ;;
+    -j*) shift ;;
+    *) target=$1; shift ;;
+  esac
+done
+key=${sub:+$sub:}$target
+case " ${FAKE_MAKE_FAIL:-} " in *" $key "*) echo "fake make: $key failed" >&2; exit 2 ;; esac
+case " ${FAKE_MAKE_SKIP:-} " in *" $key "*) exit 0 ;; esac
+while read -r k path; do
+  [ "$k" = "$key" ] || continue
+  mkdir -p "$destdir$(dirname "$path")"
+  echo "$key ${FAKE_MAKE_BUILD:-1}" > "$destdir$path"
+done < "$conf"

@@ -3,8 +3,19 @@
 # Install dependencies
 ###########################################
 
+# Before anything else, so an inventory that cannot share one build stops
+# the play before any host is changed.
+- name: check that the hosts can share one build
+  include_tasks: build-preflight.yml
+  when: slurm_build_once
+
 - name: Setup role
   include_tasks: setup-role.yml
+
+- name: decide which host builds
+  set_fact:
+    slurm_is_build_host: "{{ (not slurm_build_once) or inventory_hostname == slurm_build_host_resolved }}"
+    slurm_install_from_build_host: false
 
 - name: configure alternative library path
   template:
@@ -59,6 +70,36 @@
   set_fact:
     slurm_downgrade: yes
   when: slurmd_reported_version.stdout and slurmd_reported_version.stdout is version(slurm_version, '>')
+
+- name: check the staged slurm build
+  stat:
+    # build-stage.yml publishes a stage only when it is complete, units
+    # included.
+    path: "{{ slurm_build_stage_dir }}/slurm{{ slurm_build_dir }}/etc/slurmd.service"
+  register: slurm_staged
+  when: slurm_build_once and slurm_is_build_host
+
+- name: build slurm again to stage it for the other hosts
+  set_fact:
+    slurm_build: yes
+  when: slurm_build_once and slurm_is_build_host and not slurm_staged.stat.exists
+
+# service-files.yml copies the systemd units from the build tree on every run,
+# and removing Slurm needs the file list. A host that already has the right
+# Slurm version but never received them (for example after an earlier run that
+# failed, or from an archive made before the list was added) still needs the
+# archive.
+- name: check for the build tree from the build host
+  stat:
+    path: "{{ slurm_build_manifest }}"
+  register: slurm_build_tree_here
+  when: not slurm_is_build_host
+
+- name: leave the slurm build to the build host
+  set_fact:
+    slurm_install_from_build_host: "{{ slurm_install_from_build_host or slurm_build or not slurm_build_tree_here.stat.exists }}"
+    slurm_build: no
+  when: not slurm_is_build_host
 
 - name: going to rebuild slurm?
   debug:
@@ -239,6 +280,16 @@
     - restart slurmd
     - restart slurmdbd
     - restart slurmctld
+
+- name: install slurm into the staging directory for the other hosts
+  include_tasks: build-stage.yml
+  vars:
+    slurm_stage_component: slurm
+  when: slurm_build and slurm_build_once
+
+- name: copy the build to the other hosts
+  include_tasks: build-once.yml
+  when: slurm_build_once
 
 - name: fix library dir permissions
   file:

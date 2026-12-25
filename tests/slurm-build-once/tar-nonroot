@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# GNU tar wrapper for runs as a regular user. The build archive holds absolute
+# paths, so it carries the directories above the scratch tree (/, /tmp, ...),
+# and tar fails when it cannot set their mode. Ignore exactly those errors, for
+# directories above TEST_WORK; anything else still fails.
+set -u
+err=$(mktemp)
+"$REAL_GTAR" "$@" 2>"$err"
+rc=$?
+if [ "$rc" -eq 2 ]; then
+  rc=0
+  while IFS= read -r line; do
+    case "$line" in
+      *": Exiting with failure status due to previous errors") continue ;;
+      *": Cannot change mode to "*": Operation not permitted")
+        dir=${line#*: }
+        dir=${dir%%: Cannot change mode to *}
+        dir=${dir#.}
+        case "$TEST_WORK/" in "${dir%/}/"*) continue ;; esac ;;
+    esac
+    printf '%s\n' "$line" >&2
+    rc=2
+  done < "$err"
+else
+  cat "$err" >&2
+fi
+rm -f "$err"
+exit "$rc"

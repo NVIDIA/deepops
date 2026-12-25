@@ -19,6 +19,48 @@ slurm_cuda_prefix: /usr/local/cuda
 slurm_configure:  './configure --prefix={{ slurm_install_prefix }} --disable-dependency-tracking --disable-debug --disable-x11 --enable-really-no-cray --enable-salloc-kill-cmd --with-hdf5=no --sysconfdir={{ slurm_config_dir }} --enable-pam --with-pam_dir={{ slurm_pam_lib_dir }} --with-shared-libslurm --without-rpath --with-pmix={{ pmix_install_prefix }} --with-hwloc={{ hwloc_install_prefix }}'
 slurm_configure_nvml:  './configure --prefix={{ slurm_install_prefix }} --disable-dependency-tracking --disable-debug --disable-x11 --enable-really-no-cray --enable-salloc-kill-cmd --with-hdf5=no --sysconfdir={{ slurm_config_dir }} --enable-pam --with-pam_dir={{ slurm_pam_lib_dir }} --with-shared-libslurm --without-rpath --with-pmix={{ pmix_install_prefix }} --with-hwloc={{ hwloc_install_prefix }} --with-nvml={{ slurm_cuda_prefix }}'
 slurm_force_rebuild: no
+# Build hwloc, PMIx and Slurm on one host only and copy the result to the other
+# hosts of the play, instead of compiling on every node. All hosts must run the
+# same OS release and architecture as the build host and use the same build
+# settings; the play checks this first and stops on every host if they differ.
+slurm_build_once: no
+slurm_build_host: "{{ ansible_play_hosts_all | first }}"
+slurm_build_stage_dir: "{{ deepops_dir }}/build/stage"
+slurm_build_archive: "{{ deepops_dir }}/build/slurm-{{ slurm_version }}-hwloc-{{ hwloc_version }}-pmix-{{ pmix_version }}.tar.gz"
+# Every file the build archive installs, one absolute path per line. Written on
+# all hosts when slurm_build_once is set; used to remove Slurm again.
+slurm_build_manifest: "{{ slurm_build_dir }}/installed-files.txt"
+# Where each receiving host records the digest of the build archive it
+# installed, so a rerun skips the hosts that already have it.
+slurm_build_installed_digest_file: "{{ deepops_dir }}/build/slurm-build-once.sha256"
+# Files a complete build must contain, by component. With slurm_build_once the
+# build host publishes a stage only when all of its files are there, and the
+# other hosts check the archive for them before they remove their old plugins.
+# The plugins are the ones templates/etc/slurm/slurm.conf selects; add to the
+# lists if your slurm.conf selects others.
+slurm_build_required_programs:
+  [sbin/slurmd, sbin/slurmstepd, sbin/slurmctld, sbin/slurmdbd, bin/srun, bin/sbatch, bin/scontrol, bin/sinfo, bin/squeue]
+slurm_build_required_plugins:
+  [auth_munge, accounting_storage_slurmdbd, gres_gpu, jobacct_gather_cgroup, proctrack_cgroup,
+   sched_backfill, select_cons_tres, task_affinity, task_cgroup]
+slurm_build_required_files:
+  hwloc: >-
+    {{ [hwloc_install_prefix ~ '/bin/hwloc-info', hwloc_install_prefix ~ '/lib/libhwloc.so']
+       if slurm_include_hwloc | bool else [] }}
+  pmix: >-
+    {{ [pmix_install_prefix ~ '/include/pmix_version.h', pmix_install_prefix ~ '/lib/libpmix.so']
+       if slurm_include_pmix | bool else [] }}
+  slurm: >-
+    {{ slurm_build_required_programs | map('regex_replace', '^', slurm_install_prefix ~ '/') | list
+       + (slurm_build_required_plugins
+          + (['mpi_pmix'] if slurm_include_pmix | bool else [])
+          + (['gpu_nvml'] if slurm_autodetect_nvml | bool else [])
+          + (['job_submit_lua'] if slurm_build_lua | bool else []))
+         | map('regex_replace', '^', slurm_install_prefix ~ '/lib/slurm/') | map('regex_replace', '$', '.so') | list
+       + [slurm_pam_lib_dir ~ '/pam_slurm_adopt.so']
+       + ['slurmd', 'slurmctld', 'slurmdbd'] | map('regex_replace', '^', slurm_build_dir ~ '/etc/') | map('regex_replace', '$', '.service') | list }}
+# Top-level paths that must stay symlinks after the build archive is unpacked.
+slurm_build_symlink_guard: [/bin, /sbin, /lib, /lib32, /lib64, /libx32]
 # Build Slurm with Lua support, which Lua plugins such as job_submit/lua and
 # cli_filter/lua need. When enabled, the role installs the distro Lua
 # development package (slurm_lua_deps in vars/) and passes --with-lua to

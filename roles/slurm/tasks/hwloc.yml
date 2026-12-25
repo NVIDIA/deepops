@@ -14,6 +14,23 @@
     hwloc_build: no
   when: hwloc_info_version.stdout == hwloc_version and not hwloc_force_rebuild
 
+- name: check the staged hwloc build
+  stat:
+    path: "{{ slurm_build_stage_dir }}/hwloc{{ hwloc_install_prefix }}/bin/hwloc-info"
+  register: hwloc_staged
+  when: slurm_build_once and slurm_is_build_host
+
+- name: build hwloc again to stage it for the other hosts
+  set_fact:
+    hwloc_build: yes
+  when: slurm_build_once and slurm_is_build_host and not hwloc_staged.stat.exists
+
+- name: leave the hwloc build to the build host
+  set_fact:
+    slurm_install_from_build_host: "{{ slurm_install_from_build_host or hwloc_build }}"
+    hwloc_build: no
+  when: not slurm_is_build_host
+
 - name: install hwloc build dependencies
   apt:
     name: "{{ item }}"
@@ -111,3 +128,9 @@
   args:
     chdir: "{{ hwloc_build_dir }}"
   when: hwloc_build
+
+- name: install hwloc into the staging directory for the other hosts
+  include_tasks: build-stage.yml
+  vars:
+    slurm_stage_component: hwloc
+  when: hwloc_build and slurm_build_once
