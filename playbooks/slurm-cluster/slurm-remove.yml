@@ -47,6 +47,25 @@
               {{ slurm_remove_driver_paths.results[0].stat.exists
                  and not slurm_remove_driver_paths.results[1].stat.exists }}
 
+        # Except on Ubuntu with the Canonical packages, nvidia.nvidia_driver
+        # runs its install steps even in state absent: kernel-headers and
+        # kernel-devel (upgrading the kernel when they are missing), dkms and
+        # kernel-modules on the Red Hat family, an apt cache update and kmod
+        # with the CUDA repo, and a nouveau blacklist on both.
+        - name: stop where the driver cannot be removed without installing packages
+          fail:
+            msg: >-
+              slurm_remove_driver removes only a driver installed from the
+              Ubuntu (Canonical) packages, and {{ inventory_hostname }} runs
+              {{ ansible_distribution }}{{ ' with the CUDA repo'
+              if nvidia_driver_ubuntu_install_from_cuda_repo | default(false) | bool
+              else '' }}. Remove its driver by hand, or rerun without
+              -e slurm_remove_driver=true.
+          when:
+            - slurm_remove_driver_here
+            - ansible_distribution != 'Ubuntu'
+              or nvidia_driver_ubuntu_install_from_cuda_repo | default(false) | bool
+
         - name: select the same Ubuntu packages as the install
           include_tasks: ../nvidia-software/tasks/nvidia-driver-ubuntu-packages.yml
           when:

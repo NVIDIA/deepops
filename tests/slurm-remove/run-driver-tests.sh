@@ -93,6 +93,14 @@ play() {
 
 last() { printf '%s' "$out" | tail -n 8 | tr '\n' ' '; }
 
+# $1 = case name, $2 = text the output must contain
+expect_said() {
+    case "$out" in
+        *"$2"*) ok "$1" ;;
+        *) no "$1" "$(last)" ;;
+    esac
+}
+
 expect_rc() {
     # $1 = case name, $2 = 0 or nonzero
     if { [ "$2" = 0 ] && [ "$rc" -eq 0 ]; } || { [ "$2" != 0 ] && [ "$rc" -ne 0 ]; }; then
@@ -153,10 +161,7 @@ expect_called "installed driver: the role gets state absent, no repos and no reb
     "v['state'] == 'absent' and v['add_repos'] is False and v['skip_reboot'] is True and v['packages'] is None"
 expect_gone "installed driver: the driver, the module options and the override are gone" \
     "$smi" "$modfile" "$override"
-case "$out" in
-    *"$reboot_notice"*) ok "installed driver: says that a reboot is needed" ;;
-    *) no "installed driver: says that a reboot is needed" "$(last)" ;;
-esac
+expect_said "installed driver: says that a reboot is needed" "$reboot_notice"
 
 reset; installed
 play -e slurm_remove_confirm=true -e slurm_remove_driver=true \
@@ -179,6 +184,33 @@ play -e slurm_remove_confirm=true -e slurm_remove_driver=true
 expect_rc "DGX OS: exits 0" 0
 expect_not_called "DGX OS: nvidia.nvidia_driver does not run"
 expect_kept "DGX OS: the driver and its files stay" "$smi" "$modfile" "$override"
+
+echo "hosts where nvidia.nvidia_driver would install packages"
+# The role runs its install prerequisites (kernel packages, dkms, apt
+# update, the nouveau blacklist) even in state absent, except on Ubuntu with
+# the Canonical packages.
+unsupported='removes only a driver installed from the Ubuntu (Canonical) packages'
+reset; installed
+play -e slurm_remove_confirm=true -e slurm_remove_driver=true \
+    -e ansible_distribution=Rocky -e ansible_os_family=RedHat
+expect_rc "Red Hat family: fails" nonzero
+expect_said "Red Hat family: says why" "$unsupported"
+expect_not_called "Red Hat family: nvidia.nvidia_driver does not run"
+expect_kept "Red Hat family: the driver and its files stay" "$smi" "$modfile" "$override"
+
+reset; installed
+play -e slurm_remove_confirm=true -e slurm_remove_driver=true \
+    -e nvidia_driver_ubuntu_install_from_cuda_repo=true
+expect_rc "Ubuntu with the CUDA repo: fails" nonzero
+expect_said "Ubuntu with the CUDA repo: says why" "$unsupported"
+expect_not_called "Ubuntu with the CUDA repo: nvidia.nvidia_driver does not run"
+expect_kept "Ubuntu with the CUDA repo: the driver and its files stay" "$smi" "$modfile" "$override"
+
+reset
+play -e slurm_remove_confirm=true -e slurm_remove_driver=true \
+    -e ansible_distribution=Rocky -e ansible_os_family=RedHat
+expect_rc "Red Hat family without nvidia-smi: exits 0" 0
+expect_not_called "Red Hat family without nvidia-smi: nvidia.nvidia_driver does not run"
 
 echo
 echo "$pass passed, $fail failed"
