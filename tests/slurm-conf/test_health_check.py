@@ -42,6 +42,10 @@ class HealthCheck(unittest.TestCase):
     def test_undefined_program_leaves_the_health_check_out(self):
         self.assertNotIn("HealthCheck", self.render())
 
+    def test_null_program_leaves_the_health_check_out(self):
+        # An override written as "slurm_health_check_program:" with no value.
+        self.assertNotIn("HealthCheck", self.render(slurm_health_check_program=None))
+
 
 if __name__ == "__main__":
     unittest.main()
