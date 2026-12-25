@@ -81,6 +81,28 @@
             nvidia_driver_skip_reboot: true
           when: slurm_remove_driver_here
 
+        # The role removes only the packages of the configured branch and
+        # flavor, and reports ok when those are not installed.
+        - name: check that the driver is gone
+          stat:
+            path: /usr/bin/nvidia-smi
+          register: slurm_remove_driver_left
+          when: slurm_remove_driver_here
+
+        - name: stop if the driver is still installed
+          fail:
+            msg: >-
+              /usr/bin/nvidia-smi is still on {{ inventory_hostname }} after
+              removing the driver packages that nvidia_driver_branch and
+              nvidia_driver_ubuntu_use_open_kernel_modules select. If the
+              installed driver is another branch or flavor, set those to match
+              it and rerun; otherwise remove it by hand. Its module options and
+              the persistenced override are left in place.
+          when:
+            - slurm_remove_driver_here
+            - slurm_remove_driver_left.stat.exists
+            - not ansible_check_mode
+
         # The role writes these whatever the package state is.
         - name: remove the module options and the persistenced override
           file:
@@ -89,11 +111,24 @@
           loop:
             - "{{ nvidia_driver_module_file | default('/etc/modprobe.d/nvidia.conf') }}"
             - /etc/systemd/system/nvidia-persistenced.service.d
-          when: slurm_remove_driver_here
+          register: slurm_remove_driver_files
+          when:
+            - slurm_remove_driver_here
+            - not slurm_remove_driver_left.stat.exists
+
+        - name: reload systemd after removing the persistenced override
+          systemd:
+            daemon_reload: yes
+          when:
+            - slurm_remove_driver_here
+            - not slurm_remove_driver_left.stat.exists
+            - slurm_remove_driver_files.results[1] is changed
 
         - name: say that a reboot is needed
           debug:
             msg: >-
               The NVIDIA driver is removed from {{ inventory_hostname }}, but its
               kernel modules stay loaded until the host reboots.
-          when: slurm_remove_driver_here
+          when:
+            - slurm_remove_driver_here
+            - not slurm_remove_driver_left.stat.exists

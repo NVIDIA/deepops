@@ -101,6 +101,21 @@ expect_said() {
     esac
 }
 
+# $1 = case name, $2 = text the output must not contain
+expect_not_said() {
+    case "$out" in
+        *"$2"*) no "$1" "$(last)" ;;
+        *) ok "$1" ;;
+    esac
+}
+
+# $1 = case name, $2 = yes when systemctl daemon-reload must have run
+expect_reload() {
+    local ran=no
+    grep -qx daemon-reload "$work/systemctl.log" 2> /dev/null && ran=yes
+    if [ "$ran" = "$2" ]; then ok "$1"; else no "$1" "daemon-reload ran: $ran"; fi
+}
+
 expect_rc() {
     # $1 = case name, $2 = 0 or nonzero
     if { [ "$2" = 0 ] && [ "$rc" -eq 0 ]; } || { [ "$2" != 0 ] && [ "$rc" -ne 0 ]; }; then
@@ -162,6 +177,7 @@ expect_called "installed driver: the role gets state absent, no repos and no reb
 expect_gone "installed driver: the driver, the module options and the override are gone" \
     "$smi" "$modfile" "$override"
 expect_said "installed driver: says that a reboot is needed" "$reboot_notice"
+expect_reload "installed driver: systemd is reloaded after the override is removed" yes
 
 reset; installed
 play -e slurm_remove_confirm=true -e slurm_remove_driver=true \
@@ -169,6 +185,26 @@ play -e slurm_remove_confirm=true -e slurm_remove_driver=true \
 expect_rc "open kernel modules: exits 0" 0
 expect_called "open kernel modules: the role gets the -open packages of the install" \
     "v['packages'] == ['nvidia-headless-580-server-open', 'nvidia-utils-580-server', 'nvidia-headless-no-dkms-580-server-open', 'nvidia-kernel-source-580-server-open']"
+
+echo "driver still there after the role"
+# nvidia.nvidia_driver removes only the packages of the configured branch and
+# flavor, and reports ok when those are not installed.
+left="$smi is still on localhost"
+reset; installed
+play -e slurm_remove_confirm=true -e slurm_remove_driver=true -e stub_driver_matches=false
+expect_rc "another branch installed: fails" nonzero
+expect_said "another branch installed: says nvidia-smi is still there" "$left"
+expect_kept "another branch installed: the module options and the override stay" \
+    "$smi" "$modfile" "$override"
+expect_not_said "another branch installed: does not say the driver is removed" "$reboot_notice"
+expect_reload "another branch installed: systemd is not reloaded" no
+
+# In check mode the role removes nothing, so the driver is always still there.
+reset; installed
+play -e slurm_remove_confirm=true -e slurm_remove_driver=true --check
+expect_rc "check mode: exits 0" 0
+expect_kept "check mode: the driver and its files stay" "$smi" "$modfile" "$override"
+expect_not_said "check mode: does not say the driver is removed" "$reboot_notice"
 
 echo "hosts without a driver to remove"
 reset
