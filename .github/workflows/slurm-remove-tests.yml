@@ -2,17 +2,23 @@
 name: test slurm removal tasks
 # The slurm role is excluded from the molecule CI because it needs systemd
 # services a container cannot run. tests/slurm-remove/run-tests.sh runs the
-# shell tasks of roles/slurm/tasks/remove.yml against a fake root, so run it
-# whenever that file or the tests change.
+# shell tasks of roles/slurm/tasks/remove.yml against a fake root, and
+# tests/slurm-remove/run-driver-tests.sh runs the NVIDIA driver play of
+# playbooks/slurm-cluster/slurm-remove.yml with a stub of nvidia.nvidia_driver,
+# so run them whenever those files or the tests change.
 on:
   push:
     paths:
       - 'roles/slurm/tasks/remove.yml'
+      - 'playbooks/slurm-cluster/slurm-remove.yml'
+      - 'playbooks/nvidia-software/tasks/nvidia-driver-ubuntu-packages.yml'
       - 'tests/slurm-remove/**'
       - '.github/workflows/slurm-remove-tests.yml'
   pull_request:
     paths:
       - 'roles/slurm/tasks/remove.yml'
+      - 'playbooks/slurm-cluster/slurm-remove.yml'
+      - 'playbooks/nvidia-software/tasks/nvidia-driver-ubuntu-packages.yml'
       - 'tests/slurm-remove/**'
       - '.github/workflows/slurm-remove-tests.yml'
   workflow_dispatch:
@@ -53,5 +59,37 @@ jobs:
             echo
             echo '```'
             cat slurm-remove-tests.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The driver play checks and deletes fixed paths under /usr/bin and /etc, so
+  # it runs as root in a throwaway container.
+  driver:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: python:3.12-slim
+    steps:
+      - name: check out repo
+        uses: actions/checkout@v4
+
+      - name: install dependencies
+        run: python3 -m pip install ansible==10.7.0
+
+      - name: run driver removal tests as root
+        run: |
+          set -o pipefail
+          bash tests/slurm-remove/run-driver-tests.sh 2>&1 | tee slurm-remove-driver-tests.log
+
+      - name: write job summary
+        if: always()
+        run: |
+          {
+            echo '### slurm removal tests: NVIDIA driver play (container, root)'
+            echo
+            echo '```'
+            cat slurm-remove-driver-tests.log
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
