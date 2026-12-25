@@ -279,11 +279,19 @@
   changed_when: true
   when: slurm_remove_grub is changed # noqa no-handler
 
+# replace fails on a missing file, and a minimal host can have only
+# /usr/lib/systemd/logind.conf. Skip it then, as with the PAM files.
+- name: look for logind.conf
+  stat:
+    path: /etc/systemd/logind.conf
+  register: slurm_remove_logind_conf
+
 - name: restore RemoveIPC in logind.conf
   replace:
     path: /etc/systemd/logind.conf
     regexp: '^RemoveIPC=no$'
     replace: '#RemoveIPC=yes'
+  when: slurm_remove_logind_conf.stat.exists
   notify: slurm remove restart logind
 
 # setup-user.yml creates the home directory owned by root, so "userdel -r"
