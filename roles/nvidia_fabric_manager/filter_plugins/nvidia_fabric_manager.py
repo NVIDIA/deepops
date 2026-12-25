@@ -6,7 +6,8 @@ them directly against recorded nvidia-smi output.
 import re
 
 _GPU_HEADER = re.compile(r"^GPU ([0-9A-Fa-f]{4,8}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-9A-Fa-f])\s*$")
-_ATTACHED = re.compile(r"^Attached GPUs\s*:\s*(\d+)\s*$")
+_ATTACHED = re.compile(r"^Attached GPUs\s*:\s*(.*?)\s*$")
+_COUNT = re.compile(r"^[0-9]+$")
 _FIELD = re.compile(r"^\s*([^:]+?)\s*:\s*(.*?)\s*$")
 
 # Fabric states that mean Fabric Manager is still bringing the fabric up.
@@ -48,13 +49,16 @@ def _fabric_fields(block):
 
 
 def _split_gpus(text):
-    """Split "nvidia-smi -q" output into (attached count, [(bus id, lines)])."""
+    """Split "nvidia-smi -q" output into (attached, [(bus id, lines)]).
+
+    attached is the "Attached GPUs" value as printed, or None without one.
+    """
     attached = None
     gpus = []
     for line in (text or "").splitlines():
         match = _ATTACHED.match(line)
         if match:
-            attached = int(match.group(1))
+            attached = match.group(1)
             continue
         match = _GPU_HEADER.match(line)
         if match:
@@ -83,12 +87,14 @@ def _gpu_verdict(bus_id, block):
 def nvidia_fm_fabric_state(text, rc=0):
     """Judge NVSwitch fabric readiness from "nvidia-smi -q" output.
 
-    Every GPU that nvidia-smi reports must have its own Fabric section with
-    State "Completed" and Status "Success". Returns a dict:
+    nvidia-smi must report a positive "Attached GPUs" count and that many
+    distinct GPUs, each with its own Fabric section with State "Completed" and
+    Status "Success". Returns a dict:
 
     ready     every attached GPU is Completed / Success
-    final     waiting longer cannot change the answer (ready, or a GPU failed,
-              lacks fabric data, or the GPU count does not add up)
+    final     waiting longer cannot change the answer (ready, or a GPU failed
+              or lacks fabric data, even while another GPU is still training,
+              or the GPU count is missing or does not add up)
     gpus      one "bus id: State / Status" line per GPU
     problems  why the fabric is not ready
     """
@@ -102,24 +108,36 @@ def nvidia_fm_fabric_state(text, rc=0):
         result["problems"].append("nvidia-smi -q exited with %s" % rc)
         return result
 
-    attached, gpus = _split_gpus(text)
+    raw, gpus = _split_gpus(text)
     if not gpus:
         result["final"] = True
         result["problems"].append("nvidia-smi -q reported no GPUs")
         return result
-    if attached is not None and attached != len(gpus):
-        result["final"] = True
+    # Without a positive count, one ready section could pass for every GPU.
+    attached = int(raw) if raw is not None and _COUNT.match(raw) else 0
+    if raw is None:
+        result["problems"].append("nvidia-smi -q reports no Attached GPUs count")
+    elif attached < 1:
+        result["problems"].append("nvidia-smi -q reports %s attached GPUs, not a positive count" % raw)
+    elif attached != len(gpus):
         result["problems"].append(
             "nvidia-smi -q reports %d attached GPUs but %d GPU sections" % (attached, len(gpus)))
+    # Two sections for one bus ID must not count as two GPUs.
+    seen = set()
+    for bus_id, _ in gpus:
+        if bus_id.upper() in seen:
+            result["problems"].append("nvidia-smi -q lists GPU %s more than once" % bus_id)
+        seen.add(bus_id.upper())
+    result["final"] = bool(result["problems"])
 
     verdicts = [_gpu_verdict(bus_id, block) for bus_id, block in gpus]
     result["gpus"] = [reason for _, reason in verdicts]
     result["problems"].extend(reason for verdict, reason in verdicts if verdict != "ready")
-    training = any(verdict == "training" for verdict, _ in verdicts)
+    # A failed GPU stays failed while another one finishes training.
     failed = any(verdict == "failed" for verdict, _ in verdicts)
 
     result["ready"] = not result["problems"]
-    result["final"] = result["ready"] or result["final"] or (failed and not training)
+    result["final"] = result["ready"] or result["final"] or failed
     return result
 
 

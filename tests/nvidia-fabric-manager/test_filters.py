@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s tests/nvidia-fabric-manager -v
 """
 import importlib.util
 import os
+import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,6 +70,38 @@ class TestFabricState(unittest.TestCase):
         self.assertFalse(result["ready"])
         self.assertTrue(result["final"])
         self.assertIn("nvidia-smi -q reports 2 attached GPUs but 1 GPU sections", result["problems"])
+
+    def test_attached_count_must_be_valid(self):
+        # One ready GPU section must not pass for the whole host when the
+        # count it is checked against is missing or not a number.
+        for name, problem in (
+                ("attached-missing", "nvidia-smi -q reports no Attached GPUs count"),
+                ("attached-malformed", "nvidia-smi -q reports N/A attached GPUs, not a positive count")):
+            result = self.state(name)
+            self.assertFalse(result["ready"], name)
+            self.assertTrue(result["final"], name)
+            self.assertIn(problem, result["problems"], name)
+
+    def test_attached_count_must_be_positive(self):
+        text = re.sub(r"(?m)^(Attached GPUs\s*:\s*)2$", r"\g<1>0", fixture("count-mismatch"))
+        result = filters.nvidia_fm_fabric_state(text, 0)
+        self.assertFalse(result["ready"])
+        self.assertTrue(result["final"])
+        self.assertIn("nvidia-smi -q reports 0 attached GPUs, not a positive count", result["problems"])
+
+    def test_gpu_ids_must_be_distinct(self):
+        # Two sections for one bus ID must not stand in for two GPUs.
+        result = self.state("duplicate-gpu")
+        self.assertFalse(result["ready"])
+        self.assertTrue(result["final"])
+        self.assertIn("nvidia-smi -q lists GPU 00000000:18:00.0 more than once", result["problems"])
+
+    def test_failed_gpu_ends_the_wait_while_another_trains(self):
+        result = self.state("failed-while-training")
+        self.assertFalse(result["ready"])
+        self.assertTrue(result["final"])
+        self.assertEqual(result["problems"], ["00000000:18:00.0: In Progress / N/A",
+                                              "00000000:2A:00.0: Completed / Failure"])
 
     def test_nvidia_smi_exit_status(self):
         for rc in (1, "3", None):

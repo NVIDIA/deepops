@@ -83,14 +83,16 @@ After it starts Fabric Manager, the role waits until the fabric is trained.
 all of the following:
 
 - `nvidia-smi -q` exits with 0.
-- Every GPU that `nvidia-smi` lists under `Attached GPUs` has its own section.
+- `Attached GPUs` is a positive number, and `nvidia-smi` lists that many
+  distinct GPUs (by bus ID), each with its own section.
 - Every GPU reports `State: Completed` and `Status: Success`.
 
 While a GPU reports `Not Started` or `In Progress`, the role keeps waiting, up
 to `nvidia_fabric_manager_wait_retries` times `nvidia_fabric_manager_wait_delay`
 seconds. A GPU that reports any other state, a failed status, or no Fabric
-section at all stops the wait at once, and the play fails with one line per
-problem GPU, for example:
+section at all stops the wait at once, even while another GPU is still
+training. So does a missing or invalid GPU count, or a GPU listed twice. The
+play then fails with one line per problem, for example:
 
 ```text
 NVSwitch fabric is not ready: 00000000:2A:00.0: Completed / Failure

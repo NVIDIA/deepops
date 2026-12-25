@@ -69,6 +69,18 @@ converged; FAKE_SMI=missing-fabric run
 converged; FAKE_SMI=count-mismatch run
 [ $rc -ne 0 ] && has "2 attached GPUs but 1 GPU sections" && pass "a GPU missing from the report fails" || bad "a GPU missing from the report fails (rc=$rc)"
 
+converged; FAKE_SMI=attached-missing run
+[ $rc -ne 0 ] && has "nvidia-smi -q reports no Attached GPUs count" && pass "one ready GPU without an attached GPU count fails" || bad "one ready GPU without an attached GPU count fails (rc=$rc)"
+
+converged; FAKE_SMI=attached-malformed run
+[ $rc -ne 0 ] && has "reports N/A attached GPUs, not a positive count" && pass "one ready GPU with a malformed attached GPU count fails" || bad "one ready GPU with a malformed attached GPU count fails (rc=$rc)"
+
+converged; FAKE_SMI=duplicate-gpu run
+[ $rc -ne 0 ] && has "lists GPU 00000000:18:00.0 more than once" && pass "the same GPU listed twice fails" || bad "the same GPU listed twice fails (rc=$rc)"
+
+converged; FAKE_SMI=failed-while-training run
+[ $rc -ne 0 ] && has "00000000:2A:00.0: Completed / Failure" && [ "$(count nvidia-smi)" = "1" ] && pass "a failed GPU stops the wait while another still trains" || bad "a failed GPU stops the wait while another still trains (rc=$rc, probes=$(count nvidia-smi))"
+
 converged; FAKE_SMI=all-ready FAKE_SMI_RC=3 run
 [ $rc -ne 0 ] && has "nvidia-smi -q exited with 3" && pass "nvidia-smi failure fails despite ready-looking output" || bad "nvidia-smi exit status checked (rc=$rc)"
 
