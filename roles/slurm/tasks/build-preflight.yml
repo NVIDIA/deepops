@@ -20,6 +20,11 @@
     # installs, including the source each component is built from. The other
     # hosts get exactly what the build host built, so their settings must be
     # the same.
+    #
+    # A source is its URL, as a label, and the revision named in
+    # <component>_src_revision. A query can select the file a URL downloads
+    # (an object version, for example) but may carry credentials, so the
+    # label leaves it out and the revision stands in for it.
     - name: record the build host and the build settings of each host
       vars:
         # The configured source of each component without the user name,
@@ -41,6 +46,7 @@
           architecture: "{{ ansible_architecture }}"
           slurm_version: "{{ slurm_version }}"
           slurm_source: "{{ slurm_build_sources.slurm }}"
+          slurm_source_revision: "{{ slurm_src_revision }}"
           slurm_install_prefix: "{{ slurm_install_prefix }}"
           slurm_build_dir: "{{ slurm_build_dir }}"
           slurm_pam_lib_dir: "{{ slurm_pam_lib_dir }}"
@@ -48,11 +54,11 @@
           nvml: "{{ slurm_autodetect_nvml | bool }}"
           lua: "{{ slurm_build_lua | bool }}"
           hwloc: >-
-            {{ [hwloc_version, hwloc_install_prefix, hwloc_configure, slurm_build_sources.hwloc]
-               if slurm_include_hwloc | bool else false }}
+            {{ [hwloc_version, hwloc_install_prefix, hwloc_configure, slurm_build_sources.hwloc,
+                hwloc_src_revision] if slurm_include_hwloc | bool else false }}
           pmix: >-
-            {{ [pmix_version, pmix_install_prefix, pmix_configure, slurm_build_sources.pmix]
-               if slurm_include_pmix | bool else false }}
+            {{ [pmix_version, pmix_install_prefix, pmix_configure, slurm_build_sources.pmix,
+                pmix_src_revision] if slurm_include_pmix | bool else false }}
           required_files: "{{ slurm_build_required_files }}"
 
     # What each component's stage is built from. build-stage.yml records it
@@ -77,6 +83,7 @@
             platform: "{{ slurm_build_platform }}"
             version: "{{ slurm_build_settings.slurm_version }}"
             source: "{{ slurm_build_settings.slurm_source }}"
+            source_revision: "{{ slurm_build_settings.slurm_source_revision }}"
             install_prefix: "{{ slurm_build_settings.slurm_install_prefix }}"
             build_dir: "{{ slurm_build_settings.slurm_build_dir }}"
             pam_lib_dir: "{{ slurm_build_settings.slurm_pam_lib_dir }}"
@@ -99,6 +106,21 @@
           build: "{{ slurm_build_settings.pmix }}"
           files: "{{ slurm_build_settings.required_files.pmix }}"
           hwloc: "{{ slurm_build_hwloc_inputs }}"
+
+    # Without a revision, two revisions selected by the query would record
+    # the same source.
+    - name: check that every source with a query names its revision
+      assert:
+        that: >-
+          lookup('vars', item ~ '_src_revision') | string | length > 0
+          or lookup('vars', item ~ '_src_url') is not search('^[^?#]*[?][^#]')
+        fail_msg: >-
+          {{ item }}_src_url has a query, which can select the file it downloads, but
+          the build does not record the query because it may carry credentials. Set
+          {{ item }}_src_revision to a name of that file that is not secret, such as
+          its object version ID or its sha256.
+        quiet: true
+      loop: "{{ slurm_build_components }}"
 
     - name: check that every host names the same build host
       assert:

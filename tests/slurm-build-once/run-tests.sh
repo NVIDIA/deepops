@@ -434,11 +434,32 @@ case_new_source_of_the_same_version_restages() {
   check "PMIx is not staged again" staged_build_is pmix 1
 }
 
-case_source_credentials_are_not_recorded() {
-  stage -e '{"slurm_src_url": "https://site:s3cret@mirror.example/slurm.tar.bz2?token=s3cret#s3cret"}'
-  check "the staging run succeeds" [ "$rc" -eq 0 ]
-  check "the stage records the source" contains "$W/builder/stage/slurm.inputs" '"https://mirror.example/slurm.tar.bz2"'
-  check "the stage records no credentials" not_contains "$W/builder/stage/slurm.inputs" s3cret
+# One object path in an object store at two object revisions, selected by
+# the query. The query is not recorded, so pmix_src_revision names the
+# revision.
+case_new_revision_of_the_same_source_restages_pmix_and_slurm() {
+  local url='https://store.example/pmix.tar.bz2?versionId='
+  stage -e '{"pmix_src_url": "'"$url"'A", "pmix_src_revision": "A"}'
+  FAKE_MAKE_BUILD=2 play -e '{"pmix_src_url": "'"$url"'B", "pmix_src_revision": "B"}'
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "PMIx is staged again" staged_build_is pmix 2
+  check "Slurm is staged again" staged_build_is slurm 2
+  check "hwloc is not staged again" staged_build_is hwloc 1
+}
+
+# The same object revision through a URL signed again with other credentials.
+case_rotated_source_credentials_keep_the_stages() {
+  local url='https://site:s3cret@store.example/pmix.tar.bz2?versionId=A&X-Amz-Signature='
+  stage -e '{"pmix_src_url": "'"$url"'s3cret1#s3cret1", "pmix_src_revision": "A"}'
+  FAKE_MAKE_BUILD=2 distribute -e '{"test_needs_archive": ["node1"]}' \
+    -e '{"pmix_src_url": "'"$url"'s3cret2#s3cret2", "pmix_src_revision": "A"}'
+  check "the run succeeds" [ "$rc" -eq 0 ]
+  check "PMIx is not staged again" staged_build_is pmix 1
+  check "Slurm is not staged again" staged_build_is slurm 1
+  check "the stage records the source and its revision" \
+    contains "$W/builder/stage/pmix.inputs" '"https://store.example/pmix.tar.bz2", "A"'
+  check "the stages and the archive record no credentials" \
+    not_contains <(cat "$W"/builder/stage/*.inputs "$W/builder/slurm-build.tar.gz.inputs") s3cret
 }
 
 # ---------------------------------------------------------------- packages
@@ -550,6 +571,20 @@ case_preflight_source_differs() {
   hosts+=("node2: {slurm_src_url: 'https://site:s3cret@mirror.example/slurm-site-patched.tar.bz2'}")
   play
   preflight_fails "node2: slurm_source"
+}
+
+# Two hosts ask for two revisions of one object.
+case_preflight_source_revision_differs() {
+  local url='https://store.example/pmix.tar.bz2?versionId='
+  hosts=("builder: {pmix_src_url: '${url}A', pmix_src_revision: A}"
+    "node1: {pmix_src_url: '${url}B', pmix_src_revision: B}")
+  play
+  preflight_fails "node1: pmix"
+}
+
+case_preflight_query_without_revision() {
+  play -e '{"pmix_src_url": "https://store.example/pmix.tar.bz2?versionId=A"}'
+  preflight_fails "pmix_src_url has a query"
 }
 
 case_preflight_missing_nvml_header_stops_every_host() {

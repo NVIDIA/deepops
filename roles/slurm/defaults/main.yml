@@ -9,6 +9,14 @@ pmix_build_dir: /opt/deepops/build/pmix
 slurm_workflow_build: yes
 slurm_version: "26.05.5"
 slurm_src_url: "https://download.schedmd.com/slurm/slurm-{{ slurm_version }}.tar.bz2"
+# With slurm_build_once, a name for the file behind slurm_src_url that is not
+# secret, such as its object version ID or its sha256. The build host and the
+# other hosts compare it, with the URL, to tell builds apart. The URL is
+# recorded without its query, which may carry credentials, so set this when
+# the query selects the file (the play stops if it is empty then) or when the
+# file behind the URL can change. hwloc_src_revision and pmix_src_revision do
+# the same for hwloc and PMIx.
+slurm_src_revision: ""
 slurm_build_make_clean: no
 slurm_build_dir_cleanup: no
 slurm_config_dir: /etc/slurm
@@ -162,6 +170,8 @@ slurm_include_hwloc: yes
 hwloc_version: 2.5.0
 hwloc_tag: "v{{ hwloc_version.split('.')[0] }}.{{ hwloc_version.split('.')[1] }}"
 hwloc_src_url: "https://download.open-mpi.org/release/hwloc/{{ hwloc_tag }}/hwloc-{{ hwloc_version }}.tar.gz"
+# See slurm_src_revision.
+hwloc_src_revision: ""
 hwloc_install_prefix: /opt/deepops/hwloc
 hwloc_configure: "./configure --prefix={{ hwloc_install_prefix }} --enable-static --disable-cairo --disable-libxml2 --enable-netloc --enable-plugins"
 hwloc_force_rebuild: no
@@ -169,6 +179,8 @@ hwloc_force_rebuild: no
 slurm_include_pmix: yes
 pmix_version: 3.2.3
 pmix_src_url: "https://github.com/openpmix/openpmix/releases/download/v{{ pmix_version }}/pmix-{{ pmix_version }}.tar.bz2"
+# See slurm_src_revision.
+pmix_src_revision: ""
 pmix_install_prefix: /opt/deepops/pmix
 pmix_configure: "./configure --prefix={{ pmix_install_prefix }} --with-hwloc={{ hwloc_install_prefix }}"
 pmix_force_rebuild: no
