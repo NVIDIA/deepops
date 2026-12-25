@@ -12,6 +12,13 @@ import os
 from ansible.module_utils.basic import AnsibleModule
 
 
+def load(path, default):
+    if not os.path.exists(path):
+        return default
+    with open(path) as f:
+        return json.load(f)
+
+
 def main():
     module = AnsibleModule(
         argument_spec=dict(
@@ -27,13 +34,12 @@ def main():
     with open(os.path.join(state, "calls.log"), "a") as log:
         log.write("systemd %s %s check=%s\n" % (params["name"], params["state"], module.check_mode))
 
-    dpkg = os.path.join(state, "dpkg.json")
-    installed = json.load(open(dpkg)) if os.path.exists(dpkg) else {}
+    installed = load(os.path.join(state, "dpkg.json"), {})
     if not any(p.startswith("nvidia-fabricmanager") for p in installed):
         module.fail_json(msg="Could not find the requested service %s: host" % params["name"])
 
     path = os.path.join(state, "service.json")
-    service = json.load(open(path)) if os.path.exists(path) else {"active": False, "enabled": False}
+    service = load(path, {"active": False, "enabled": False})
     after = dict(service)
     if params["state"] == "started":
         after["active"] = True

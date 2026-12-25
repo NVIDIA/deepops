@@ -24,7 +24,10 @@ if os.environ.get("FAKE_SSH_GUARD") == "1":
 
 names = os.environ.get("FAKE_SMI", "all-ready").split(",")
 counter = os.path.join(state, "smi.count")
-calls = int(open(counter).read()) if os.path.exists(counter) else 0
+calls = 0
+if os.path.exists(counter):
+    with open(counter) as f:
+        calls = int(f.read())
 with open(counter, "w") as f:
     f.write(str(calls + 1))
 name = names[min(calls, len(names) - 1)]
