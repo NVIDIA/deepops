@@ -86,6 +86,13 @@ slurm_oversubscribe: "{{ (slurm_manage_gpus == true) | ternary('NO', 'EXCLUSIVE'
 # Maximum time to wait for Slurm compute nodes to reboot during playbook setup
 slurm_node_reboot_timeout: 600
 
+# Add "cgroup_enable=memory swapaccount=1" to the kernel command line of the
+# compute nodes, then run update-grub and reboot them when the line was added.
+# Set to false on nodes that must not be rebooted or whose boot settings are
+# managed elsewhere. Kernels that boot with cgroup v2 (Ubuntu 22.04 and later,
+# RHEL 9) do not need these options.
+slurm_node_grub_cgroup: true
+
 # Set up prolog and epilog
 slurm_enable_prolog_epilog: true
 
