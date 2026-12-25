@@ -16,8 +16,8 @@ The role supports Ubuntu only.
 
 ## Enable it only on NVSwitch hosts
 
-The playbook installs the role on every host with an NVIDIA GPU. It does not
-check for NVSwitch hardware, so on a host without NVSwitches the readiness check
+The playbook installs the role on every host that opted in and has an NVIDIA
+GPU. It does not check for NVSwitch hardware, so on a host without NVSwitches the readiness check
 fails after the packages are installed. Set the opt-in only for NVSwitch hosts.
 The setting is read per host, so in a cluster that mixes NVSwitch and PCIe GPU
 nodes, leave it `false` in `config/group_vars/all.yml` and turn it on for a
@@ -42,7 +42,8 @@ nvidia_fabric_manager_nvlink5: true    # B200 and B300 only
 ```
 
 A host-only setting works the same way in `config/host_vars/<host>.yml`. Hosts
-outside the group skip every Fabric Manager task.
+outside the group skip every Fabric Manager task, also when you run
+`nvidia-fabric-manager.yml` on its own.
 
 ## Package versions
 
@@ -106,6 +107,9 @@ Slurm login setup hides the GPUs from SSH sessions. The parsing lives in
 version and, on a host where nothing would change, the fabric check. It does not
 expect results from steps it only simulates:
 
+- On a new host the custom facts are not written either, so the playbook does
+  not know the GPU count yet. A host that opted in goes on to the role's dry
+  run instead. A real run still fails when the GPU fact is missing.
 - On a new host the driver install earlier in the same run is simulated too, so
   no driver is loaded. The role reports this and skips the rest for that host.
 - When packages would be installed, the service start and the fabric check are
@@ -128,4 +132,7 @@ bash tests/nvidia-fabric-manager/run-tests.sh
 
 The unit tests feed recorded `nvidia-smi -q` output to the filters. The
 harness runs the role against localhost with fake `apt` and `systemd` modules
-and a fake `nvidia-smi` and `systemd-run`.
+and a fake `nvidia-smi` and `systemd-run`. It also runs
+`playbooks/nvidia-software/nvidia-fabric-manager.yml` itself on two local
+hosts, one opted in and one not, with a stand-in for the `facts` role that
+writes the custom facts into a temporary directory instead of `/etc`.

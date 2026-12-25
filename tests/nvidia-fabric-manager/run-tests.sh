@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Offline tests for roles/nvidia_fabric_manager. Fake apt and systemd modules
-# (library/) and a fake nvidia-smi (bin/) stand in for the host, so no GPU,
-# root or package repository is needed. Needs ansible-playbook and python3.
+# Offline tests for roles/nvidia_fabric_manager and its playbook. Fake apt and
+# systemd modules (library/), a fake nvidia-smi and other commands (bin/) and a
+# stand-in for roles/facts (roles/) replace the host, so no GPU, root or
+# package repository is needed. Needs ansible-playbook and python3.
 # Run from anywhere: bash tests/nvidia-fabric-manager/run-tests.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -161,6 +162,70 @@ host 610.57.04; printf '%s' '{"nvidia-fabricmanager": ["610.57.04-1ubuntu1"], "l
 
 host 620.70.10; run
 [ $rc -ne 0 ] && has "From driver branch 620" && [ "$(cat "$STATE/dpkg.json")" = "{}" ] && pass "branch 620 and later is refused" || bad "branch 620 refused (rc=$rc)"
+
+echo "# playbook entry point: the opt-in is read per host"
+# Runs playbooks/nvidia-software/nvidia-fabric-manager.yml itself on two local
+# hosts with 8 GPUs each: pcie01 keeps the default (no opt-in), hgx01 opts in.
+# Each host has its own fake state, passed through proxy_env, which the play
+# uses as its environment. roles/facts is replaced by the stand-in in roles/,
+# which writes the custom facts into the fake state instead of /etc.
+PLAYBOOK="$ROOT/playbooks/nvidia-software/nvidia-fabric-manager.yml"
+# fleet <driver version on hgx01 or "-">: pcie01 always has driver 580.95.05.
+fleet() {
+  PCIE="$(mktemp -d)"
+  HGX="$(mktemp -d)"
+  for s in "$PCIE" "$HGX"; do
+    printf '%s' "$REPO" > "$s/repo.json"
+    echo '{}' > "$s/dpkg.json"
+    echo 8 > "$s/gpus"
+  done
+  echo 580.95.05 > "$PCIE/driver_version"
+  [ "$1" = "-" ] || printf '%s\n' "$1" > "$HGX/driver_version"
+  INVENTORY="$(mktemp -d)/inventory.yml"
+  cat > "$INVENTORY" <<EOF
+all:
+  vars:
+    ansible_connection: local
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+    ansible_become: false
+    ansible_distribution: Ubuntu
+    ansible_os_family: Debian
+    nvidia_driver_ubuntu_use_open_kernel_modules: true
+    nvidia_fabric_manager_wait_retries: 3
+    nvidia_fabric_manager_wait_delay: 0
+    nvidia_fabric_manager_driver_version_file: "{{ fake_state }}/driver_version"
+    proxy_env:
+      FAKE_STATE: "{{ fake_state }}"
+  hosts:
+    pcie01:
+      fake_state: $PCIE
+    hgx01:
+      fake_state: $HGX
+      nvidia_fabric_manager_install: true
+EOF
+}
+play() {
+  out="$(ANSIBLE_ROLES_PATH="$HERE/roles:$ROOT/roles" ANSIBLE_GATHERING=explicit ANSIBLE_CACHE_PLUGIN=memory \
+    ansible-playbook -i "$INVENTORY" "$PLAYBOOK" "$@" 2>&1)"
+  rc=$?
+}
+# untouched <state>: no command or module ran and no file was written there.
+untouched() { [ ! -e "$1/calls.log" ] && [ ! -e "$1/facts.d" ] && [ "$(cat "$1/dpkg.json")" = "{}" ] && [ ! -e "$1/service.json" ]; }
+hgx_version() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], "-"))' "$HGX/dpkg.json" "$1"; }
+
+fleet 580.95.05; FAKE_SMI=all-ready play
+[ $rc -eq 0 ] && untouched "$PCIE" && pass "a GPU host that did not opt in stays untouched" || bad "a GPU host that did not opt in stays untouched (rc=$rc, pcie01 calls: $(tr '\n' ';' < "$PCIE/calls.log" 2>/dev/null))"
+[ "$(hgx_version nvidia-fabricmanager-580)" = "580.95.05-0ubuntu0.24.04.1" ] && pass "the host that opted in gets Fabric Manager in the same run" || bad "opted-in host in a mixed run (fm=$(hgx_version nvidia-fabricmanager-580))"
+
+fleet -; FAKE_SMI=not-started play --check
+[ $rc -eq 0 ] && has "no NVIDIA driver is loaded yet" && untouched "$PCIE" && [ ! -e "$HGX/facts.d" ] && [ "$(cat "$HGX/dpkg.json")" = "{}" ] && pass "dry run on a new host without custom facts reaches the role's dry run" || bad "dry run on a new host without custom facts (rc=$rc)"
+
+fleet 580.95.05; FAKE_SMI=not-started play --check
+[ $rc -eq 0 ] && has "Fabric Manager would be installed or started" && grep -q "nvidia-fabricmanager-580=580.95.05-0ubuntu0.24.04.1 libnvidia-nscq-580=580.95.05-0ubuntu0.24.04.1 check=True" "$HGX/calls.log" && pass "dry run without custom facts shows the packages it would install" || bad "dry run without custom facts, driver loaded (rc=$rc): $(grep '^apt' "$HGX/calls.log" 2>/dev/null)"
+untouched "$PCIE" && [ ! -e "$HGX/facts.d" ] && [ "$(cat "$HGX/dpkg.json")" = "{}" ] && [ ! -e "$HGX/service.json" ] && pass "dry run without custom facts writes nothing" || bad "dry run without custom facts writes nothing"
+
+fleet 580.95.05; FAKE_SMI=all-ready play -e '{"facts_stub_files": []}'
+[ $rc -ne 0 ] && has "has no attribute 'gpus'" && [ "$(cat "$HGX/dpkg.json")" = "{}" ] && pass "a real run without the GPU fact fails instead of skipping the host" || bad "a real run without the GPU fact (rc=$rc)"
 
 echo
 echo "$passed passed, $failed failed"

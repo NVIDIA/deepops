@@ -1,16 +1,21 @@
 ---
 name: test nvidia fabric manager role
 # Offline: fake apt and systemd modules and a fake nvidia-smi stand in for an
-# NVSwitch host, so the readiness and package checks run without a GPU.
+# NVSwitch host, so the readiness and package checks and the playbook entry
+# point run without a GPU.
 on:
   push:
     paths:
       - 'roles/nvidia_fabric_manager/**'
+      - 'roles/facts/**'
+      - 'playbooks/nvidia-software/nvidia-fabric-manager.yml'
       - 'tests/nvidia-fabric-manager/**'
       - '.github/workflows/fabric-manager-tests.yml'
   pull_request:
     paths:
       - 'roles/nvidia_fabric_manager/**'
+      - 'roles/facts/**'
+      - 'playbooks/nvidia-software/nvidia-fabric-manager.yml'
       - 'tests/nvidia-fabric-manager/**'
       - '.github/workflows/fabric-manager-tests.yml'
   workflow_dispatch:
