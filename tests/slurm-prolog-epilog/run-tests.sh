@@ -10,8 +10,12 @@
 # directory, and check which of the APT task and the warning run.
 #
 # APT_CONFIG points apt-get, apt-cache and the apt module at that repository
-# alone, and the case that would install a package runs under --check, so the
-# host's APT sources and packages are not changed.
+# alone, and the cases that would install a package run under --check, so
+# the host's APT sources and packages are not changed.
+#
+# One case runs in a German locale, where apt-cache translates the labels of
+# its output. It is skipped unless apt-cache prints German labels there
+# (language-pack-de-base on Ubuntu).
 #
 # Needs a Debian or Ubuntu host with python3-apt, and ansible-playbook with the
 # ansible.posix collection (the ansible package); the cases are skipped
@@ -159,6 +163,19 @@ expect "missing: the APT task is skipped and the warning is printed" check-missi
 run_play check-nocandidate C.UTF-8 "$nocandidate" --check
 expect "no candidate: the APT task is skipped and the warning is printed" check-nocandidate \
     "command ok" "apt skipped" "debug ok"
+
+echo "linux-tools in a German locale"
+# Read the whole output first: grep -q in a pipe can make apt-cache die of
+# SIGPIPE, which pipefail reports as a failure.
+de_policy="$(env -u LC_ALL -u LC_MESSAGES -u LANGUAGE LANG=de_DE.UTF-8 \
+    apt-cache policy "linux-tools-$available" 2> /dev/null)"
+if ! grep -q 'Installationskandidat:' <<< "$de_policy"; then
+    skip "LANG=de_DE.UTF-8" "apt-cache prints no German labels; on Ubuntu install language-pack-de-base"
+else
+    run_play check-available-de de_DE.UTF-8 "$available" --check
+    expect "available, LANG=de_DE.UTF-8: the APT task runs and there is no warning" check-available-de \
+        "command ok" "apt changed" "debug skipped"
+fi
 
 echo "linux-tools in a normal run"
 run_play run-missing C.UTF-8 "$missing"
