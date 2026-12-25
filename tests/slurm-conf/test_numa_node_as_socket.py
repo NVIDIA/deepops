@@ -55,6 +55,22 @@ class NumaNodeAsSocket(unittest.TestCase):
         # What "slurmd -C --parameters=numa_node_as_socket" reported on those nodes.
         self.assertEqual((node["Sockets"], node["CoresPerSocket"], node["Procs"]), ("4", "32", "128"))
 
+    def test_smt2_numa_nodes_keep_every_cpu(self):
+        topology = {**TOPOLOGY, "threads_per_core": "2", "logical_cpus": "256"}
+        node = self.node(self.render(topology=topology, slurm_numa_node_as_socket=True))
+        self.assertEqual((node["Sockets"], node["CoresPerSocket"], node["ThreadsPerCore"]),
+                         ("4", "32", "2"))
+        self.assertEqual(int(node["Sockets"]) * int(node["CoresPerSocket"])
+                         * int(node["ThreadsPerCore"]), int(node["CPUs"]))
+
+    def test_cores_not_divisible_by_numa_nodes_fails(self):
+        # 16 cores over 3 NUMA nodes would give Sockets=3 CoresPerSocket=5,
+        # dropping a core while CPUs still counts all 32 threads.
+        topology = {"sockets": "2", "cores_per_socket": "8", "threads_per_core": "2",
+                    "logical_cpus": "32", "numa_nodes": "3"}
+        with self.assertRaisesRegex(AnsibleError, "16 cores of node01 do not divide evenly over its 3 NUMA nodes"):
+            self.render(topology=topology, slurm_numa_node_as_socket=True)
+
     def test_fact_without_numa_nodes_keeps_the_lscpu_sockets(self):
         topology = {k: v for k, v in TOPOLOGY.items() if k != "numa_nodes"}
         node = self.node(self.render(topology=topology))
