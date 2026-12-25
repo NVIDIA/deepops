@@ -494,6 +494,46 @@ else
     else
         play_failed "logind.conf: RemoveIPC=no goes back to #RemoveIPC=yes and logind restarts"
     fi
+
+    # The handlers restart logind and SSH only when they were running, so the
+    # removal does not start a service that was stopped on purpose.
+    d="$(new_case logind-stopped)"
+    mkdir -p "$d/root/etc/systemd"
+    printf '%s\n' '[Login]' 'RemoveIPC=no' > "$d/root/etc/systemd/logind.conf"
+    printf '%s\n' '[Login]' '#RemoveIPC=yes' > "$d/expected"
+    prepare_play "$d" /etc/systemd/logind.conf
+    run_play "$d" systemd-logind.service=stopped
+    if [ "$rc" -eq 0 ] && cmp -s "$d/expected" "$d/root/etc/systemd/logind.conf" && [ -z "$ran" ]; then
+        ok "logind.conf with logind stopped: the file changes, logind is not restarted"
+    else
+        play_failed "logind.conf with logind stopped: the file changes, logind is not restarted"
+    fi
+
+    # The drop-in as "systemctl set-property ssh.service DeviceAllow=/dev/nvidiactl"
+    # writes it. systemd is reloaded whether or not SSH was running.
+    for state in running stopped absent; do
+        case "$state" in
+            running) label="ssh running: systemd reloads, then ssh restarts"
+                     want="slurm remove daemon-reload,slurm remove restart ssh" ;;
+            stopped) label="ssh stopped: systemd reloads, ssh is not restarted"
+                     want="slurm remove daemon-reload" ;;
+            absent)  label="no ssh unit in the service facts: systemd reloads, ssh is not restarted"
+                     want="slurm remove daemon-reload" ;;
+        esac
+        d="$(new_case "deviceallow-$state")"
+        dropin="$d/root/etc/systemd/system.control/ssh.service.d/50-DeviceAllow.conf"
+        mkdir -p "$(dirname "$dropin")"
+        printf '%s\n' '# This is a drop-in unit file extension, created via "systemctl set-property"' \
+            '# or an equivalent operation. Do not edit.' '[Service]' 'DeviceAllow=' \
+            'DeviceAllow=/dev/nvidiactl rwm' > "$dropin"
+        prepare_play "$d" /etc/systemd/system.control/
+        if [ "$state" = absent ]; then run_play "$d"; else run_play "$d" "ssh.service=$state"; fi
+        if [ "$rc" -eq 0 ] && [ ! -e "$dropin" ] && [ "$ran" = "$want" ]; then
+            ok "DeviceAllow drop-in, $label"
+        else
+            play_failed "DeviceAllow drop-in, $label"
+        fi
+    done
 fi
 
 echo

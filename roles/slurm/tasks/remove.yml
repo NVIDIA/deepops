@@ -105,7 +105,9 @@
       | map('trim') | reject('equalto', '') | reject('match', '^#')
       | reject('in', ['[Service]', 'DeviceAllow=', 'DeviceAllow=/dev/nvidiactl', 'DeviceAllow=/dev/nvidiactl rwm'])
       | list | length == 0
-  notify: slurm remove restart ssh
+  notify:
+    - slurm remove daemon-reload
+    - slurm remove restart ssh
 
 - name: look for the file list from the build archive
   stat:
