@@ -1,0 +1,65 @@
+---
+name: test slurm prolog/epilog setup tasks
+# The slurm role is excluded from the molecule CI because it needs systemd
+# services a container cannot run. tests/slurm-prolog-epilog/run-tests.sh runs
+# the linux-tools tasks of roles/slurm/tasks/prolog_epilog.yml against a local
+# APT repository, so run it whenever that file or the tests change.
+on:
+  push:
+    paths:
+      - 'roles/slurm/tasks/prolog_epilog.yml'
+      - 'tests/slurm-prolog-epilog/**'
+      - '.github/workflows/slurm-prolog-epilog-tests.yml'
+  pull_request:
+    paths:
+      - 'roles/slurm/tasks/prolog_epilog.yml'
+      - 'tests/slurm-prolog-epilog/**'
+      - '.github/workflows/slurm-prolog-epilog-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # In an Ubuntu container, so the tasks see the same kind of host as a Slurm
+  # node: a Debian-family system with python3-apt. language-pack-de-base gives
+  # apt-cache German labels for the locale case.
+  ubuntu:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: ubuntu:24.04
+    steps:
+      - name: check out repo
+        uses: actions/checkout@v4
+
+      - name: install dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            python3 python3-apt python3-venv language-pack-de-base
+          python3 -m venv /opt/ansible
+          /opt/ansible/bin/pip install ansible==10.7.0
+          echo /opt/ansible/bin >> "$GITHUB_PATH"
+
+      - name: run prolog/epilog task tests
+        run: |
+          set -o pipefail
+          bash tests/slurm-prolog-epilog/run-tests.sh 2>&1 | tee slurm-prolog-epilog-tests.log
+          if grep -qE '^[[:space:]]+skip ' slurm-prolog-epilog-tests.log; then
+            echo '::error::prolog/epilog task test cases were skipped'
+            exit 1
+          fi
+
+      - name: write job summary
+        if: always()
+        run: |
+          {
+            echo '### slurm prolog/epilog task tests'
+            echo
+            echo '```'
+            cat slurm-prolog-epilog-tests.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
