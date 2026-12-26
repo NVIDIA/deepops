@@ -1,0 +1,35 @@
+---
+# Remove the distribution's packages of components the role builds from
+# source. Input: slurm_remove_packages_of, a list of hwloc, pmix and slurm.
+#
+# Without slurm_build_once, and on the build host, hwloc.yml, pmix.yml and
+# build.yml run this before building, as before. The other hosts of a
+# slurm_build_once run reach it only through build-once.yml, after their copy
+# of this run's archive has passed every check, so a host whose build host
+# fails keeps the installation it runs on.
+
+- name: remove the distribution packages of {{ slurm_remove_packages_of | join(', ') }}
+  apt:
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ slurm_remove_packages_of | map('extract', slurm_remove_packages_apt) | flatten }}"
+  vars:
+    slurm_remove_packages_apt:
+      hwloc: [hwloc, libhwloc-dev, libhwloc5]
+      pmix: [pmix, libpmix-dev, libpmix5]
+      slurm: [slurm, slurm-wlm, slurmctld, slurmdbd, slurmd]
+  when: ansible_distribution == 'Ubuntu'
+  failed_when: false
+
+- name: remove the distribution packages of {{ slurm_remove_packages_of | join(', ') }}
+  yum:
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ slurm_remove_packages_of | map('extract', slurm_remove_packages_yum) | flatten }}"
+  vars:
+    slurm_remove_packages_yum:
+      hwloc: [hwloc-devel, hwloc-libs, hwloc]
+      pmix: [pmix-devel, pmix-libs, pmix]
+      slurm: [slurm]
+  when: ansible_os_family == 'RedHat'
+  failed_when: false

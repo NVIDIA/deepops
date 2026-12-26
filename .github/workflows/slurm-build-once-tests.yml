@@ -1,0 +1,39 @@
+---
+name: test slurm build-once failure handling
+# The slurm role is excluded from the molecule CI because it needs systemd
+# services a container cannot run. tests/slurm-build-once/run-tests.sh runs
+# the build-once task files on local stand-in hosts with a fake make, so run
+# it whenever those files or the tests change.
+on:
+  pull_request:
+    paths:
+      - 'roles/slurm/defaults/main.yml'
+      - 'roles/slurm/tasks/build*.yml'
+      - 'roles/slurm/tasks/hwloc.yml'
+      - 'roles/slurm/tasks/pmix.yml'
+      - 'roles/slurm/tasks/remove-packages.yml'
+      - 'tests/slurm-build-once/**'
+      - '.github/workflows/slurm-build-once-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-once:
+    runs-on: ubuntu-latest
+    steps:
+      - name: check out repo
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: set up python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install dependencies
+        run: python3 -m pip install ansible==10.7.0
+
+      - name: run build-once tests
+        run: bash tests/slurm-build-once/run-tests.sh

@@ -14,6 +14,17 @@
     hwloc_build: no
   when: hwloc_info_version.stdout == hwloc_version and not hwloc_force_rebuild
 
+- name: build hwloc again to stage it for the other hosts
+  set_fact:
+    hwloc_build: yes
+  when: slurm_build_once and slurm_is_build_host and 'hwloc' in slurm_build_stale_stages
+
+- name: leave the hwloc build to the build host
+  set_fact:
+    slurm_install_from_build_host: "{{ slurm_install_from_build_host or hwloc_build }}"
+    hwloc_build: no
+  when: not slurm_is_build_host
+
 - name: install hwloc build dependencies
   apt:
     name: "{{ item }}"
@@ -27,27 +38,14 @@
   with_items: "{{ slurm_hwloc_deps }}"
   when: ansible_os_family == 'RedHat'
 
+# With slurm_build_once the other hosts remove these packages in
+# build-once.yml, once this run's archive has reached them and passed every
+# check.
 - name: remove hwloc packages
-  apt:
-    name: "{{ item }}"
-    state: absent
-  with_items:
-    - hwloc
-    - libhwloc-dev
-    - libhwloc5
-  when: ansible_distribution == 'Ubuntu'
-  failed_when: false
-
-- name: remove hwloc packages
-  yum:
-    name: "{{ item }}"
-    state: absent
-  with_items:
-    - hwloc-devel
-    - hwloc-libs
-    - hwloc
-  when: ansible_os_family == 'RedHat'
-  failed_when: false
+  include_tasks: remove-packages.yml
+  vars:
+    slurm_remove_packages_of: [hwloc]
+  when: slurm_is_build_host
 
 - name: when building, try to uninstall first before downloading source
   when: hwloc_build
@@ -111,3 +109,9 @@
   args:
     chdir: "{{ hwloc_build_dir }}"
   when: hwloc_build
+
+- name: install hwloc into the staging directory for the other hosts
+  include_tasks: build-stage.yml
+  vars:
+    slurm_stage_component: hwloc
+  when: hwloc_build and slurm_build_once

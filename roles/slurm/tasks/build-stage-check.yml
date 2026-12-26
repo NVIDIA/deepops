@@ -1,0 +1,34 @@
+---
+# slurm_build_once, on the build host: list the components whose published
+# stage was not built from this run's inputs (slurm_build_stage_inputs: the
+# version, source and its revision, install prefix and configure line, the
+# OS release and architecture, the files a complete build must contain, and
+# the inputs of the components it links against). build-stage.yml records
+# those inputs next to every stage it publishes. hwloc.yml, pmix.yml and
+# build.yml build the listed components again, and build-once.yml packs
+# nothing while a stage it would send is listed.
+#
+# A version check alone cannot tell: after an upgrade whose live install
+# succeeded but whose staging failed, the build host already reports the new
+# version while the published stage still holds the previous one.
+#
+# Sets slurm_build_stale_stages.
+
+- name: read the inputs each published stage was built from
+  slurp:
+    src: "{{ slurm_build_stage_dir }}/{{ item }}.inputs"
+  loop: [hwloc, pmix, slurm]
+  register: slurm_build_stage_recorded
+  failed_when: false
+
+- name: list the stages built from other inputs than this run's
+  set_fact:
+    slurm_build_stale_stages: >-
+      {%- set stale = [] -%}
+      {%- for recorded in slurm_build_stage_recorded.results -%}
+      {%-   if (recorded.content | default('') | b64decode | trim)
+               != (slurm_build_stage_inputs[recorded.item] | to_json(sort_keys=True)) -%}
+      {%-     set _ = stale.append(recorded.item) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ stale }}
