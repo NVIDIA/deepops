@@ -49,3 +49,14 @@
     name: rsyslog
     state: restarted
   when: ansible_facts.services['rsyslog.service']['state'] | default('') == 'running'
+
+- name: slurm remove restart logind
+  service:
+    name: systemd-logind.service
+    state: restarted
+
+- name: slurm remove restart ssh
+  systemd:
+    name: "{{ slurm_remove_ssh_unit }}"
+    state: restarted
+    daemon_reload: yes

@@ -30,20 +30,21 @@ ansible-playbook playbooks/slurm-cluster/slurm-remove.yml -e slurm_remove_confir
 ```
 
 It leaves the NVIDIA driver, CUDA, Enroot/Pyxis, MariaDB and the monitoring
-stack in place, and it keeps the accounting database and the shared state on
-`/sw`. It does not yet revert the kernel command line, the logind setting or
-the SSH unit's DeviceAllow drop-in; undo those by hand as described below.
-These variables change what it removes:
+stack in place, and by default it also keeps the accounting database and the shared
+state on `/sw`. These variables change what it removes:
 
 | Variable | Default | Effect |
 |---|---|---|
 | `slurm_remove_confirm` | `false` | Must be `true`, or the playbook stops before changing anything |
 | `slurm_remove_munge` | `true` | Stop munge, remove the package and `/etc/munge` |
+| `slurm_remove_accounting_db` | `false` | Drop `slurm_remove_db_name` (`slurm_acct_db`) and the DB user on `slurm-master`. Back it up first |
+| `slurm_remove_shared_state` | `false` | Delete `slurmctl_config_dir` and `slurm_ha_state_save_location` once |
 
 Hosts installed with `slurm_build_once` have no build tree to run
 `make uninstall` from. The playbook removes their Slurm files using the list
 the build archive leaves in `slurm_build_manifest`. A host that has neither is
-reported, and its Slurm binaries are left for the manual steps below.
+reported, and its Slurm binaries are left for the manual steps below. Reboot
+the compute nodes afterwards so the kernel command line change takes effect.
 
 The rest of this page describes what the playbook removes and how to do it by
 hand.
