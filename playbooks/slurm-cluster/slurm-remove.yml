@@ -4,7 +4,8 @@
 #
 #   ansible-playbook playbooks/slurm-cluster/slurm-remove.yml -e slurm_remove_confirm=true
 #
-# Optional: -e slurm_remove_munge=false (keeps munge).
+# Optional: -e slurm_remove_munge=false (keeps munge),
+# -e slurm_remove_driver=true (also removes the NVIDIA driver).
 # See docs/slurm-cluster/slurm-uninstall.md.
 
 - hosts: slurm-node
@@ -22,3 +23,116 @@
       include_role:
         name: slurm
         tasks_from: remove
+
+# The driver is not part of the Slurm deployment and is kept by default. When
+# asked, remove it with the role that installed it, on every host that has it.
+- hosts: slurm-cluster
+  become: yes
+  tasks:
+    - name: remove the NVIDIA driver
+      # The Slurm plays stop hosts that are not confirmed, but
+      # --start-at-task skips them. This condition applies even then.
+      when:
+        - slurm_remove_driver | default(false) | bool
+        - slurm_remove_confirm | default(false) | bool
+      block:
+        - name: look for the driver and for DGX OS
+          stat:
+            path: "{{ item }}"
+          loop:
+            - /usr/bin/nvidia-smi
+            - /etc/dgx-release
+          register: slurm_remove_driver_paths
+
+        # DGX OS manages its own driver.
+        - name: decide whether this host has a driver to remove
+          set_fact:
+            slurm_remove_driver_here: >-
+              {{ slurm_remove_driver_paths.results[0].stat.exists
+                 and not slurm_remove_driver_paths.results[1].stat.exists }}
+
+        # Except on Ubuntu with the Canonical packages, nvidia.nvidia_driver
+        # runs its install steps even in state absent: kernel-headers and
+        # kernel-devel (upgrading the kernel when they are missing), dkms and
+        # kernel-modules on the Red Hat family, an apt cache update and kmod
+        # with the CUDA repo, and a nouveau blacklist on both.
+        - name: stop where the driver cannot be removed without installing packages
+          fail:
+            msg: >-
+              slurm_remove_driver removes only a driver installed from the
+              Ubuntu (Canonical) packages, and {{ inventory_hostname }} runs
+              {{ ansible_distribution }}{{ ' with the CUDA repo'
+              if nvidia_driver_ubuntu_install_from_cuda_repo | default(false) | bool
+              else '' }}. Remove its driver by hand, or rerun without
+              -e slurm_remove_driver=true.
+          when:
+            - slurm_remove_driver_here
+            - ansible_distribution != 'Ubuntu'
+              or nvidia_driver_ubuntu_install_from_cuda_repo | default(false) | bool
+
+        - name: select the same Ubuntu packages as the install
+          include_tasks: ../nvidia-software/tasks/nvidia-driver-ubuntu-packages.yml
+          when:
+            - slurm_remove_driver_here
+            - ansible_distribution == 'Ubuntu'
+
+        - name: remove the driver packages
+          include_role:
+            name: nvidia.nvidia_driver
+          vars:
+            nvidia_driver_package_state: absent
+            nvidia_driver_add_repos: false
+            nvidia_driver_skip_reboot: true
+          when: slurm_remove_driver_here
+
+        # The role removes only the packages of the configured branch and
+        # flavor, and reports ok when those are not installed.
+        - name: check that the driver is gone
+          stat:
+            path: /usr/bin/nvidia-smi
+          register: slurm_remove_driver_left
+          when: slurm_remove_driver_here
+
+        - name: stop if the driver is still installed
+          fail:
+            msg: >-
+              /usr/bin/nvidia-smi is still on {{ inventory_hostname }} after
+              removing the driver packages that nvidia_driver_branch and
+              nvidia_driver_ubuntu_use_open_kernel_modules select. If the
+              installed driver is another branch or flavor, set those to match
+              it and rerun; otherwise remove it by hand. Its module options and
+              the persistenced override are left in place.
+          when:
+            - slurm_remove_driver_here
+            - slurm_remove_driver_left.stat.exists
+            - not ansible_check_mode
+
+        # The role writes these whatever the package state is.
+        - name: remove the module options and the persistenced override
+          file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ nvidia_driver_module_file | default('/etc/modprobe.d/nvidia.conf') }}"
+            - /etc/systemd/system/nvidia-persistenced.service.d
+          register: slurm_remove_driver_files
+          when:
+            - slurm_remove_driver_here
+            - not slurm_remove_driver_left.stat.exists
+
+        - name: reload systemd after removing the persistenced override
+          systemd:
+            daemon_reload: yes
+          when:
+            - slurm_remove_driver_here
+            - not slurm_remove_driver_left.stat.exists
+            - slurm_remove_driver_files.results[1] is changed
+
+        - name: say that a reboot is needed
+          debug:
+            msg: >-
+              The NVIDIA driver is removed from {{ inventory_hostname }}, but its
+              kernel modules stay loaded until the host reboots.
+          when:
+            - slurm_remove_driver_here
+            - not slurm_remove_driver_left.stat.exists

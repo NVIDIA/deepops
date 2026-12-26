@@ -1,0 +1,39 @@
+---
+# Stands in for nvidia.nvidia_driver in run-driver-tests.sh. It records the
+# variables the play passed, removes /usr/bin/nvidia-smi only when
+# stub_driver_matches is true (the real role removes only the packages of the
+# configured branch and flavor), and, like the real role, writes the module
+# options and the persistenced override whatever the package state is.
+- name: record the call
+  copy:
+    dest: "{{ stub_driver_log }}"
+    content: >-
+      {{ {'state': nvidia_driver_package_state | default(none),
+          'add_repos': nvidia_driver_add_repos | default(none),
+          'skip_reboot': nvidia_driver_skip_reboot | default(none),
+          'packages': nvidia_driver_ubuntu_packages | default(none)} | to_json }}
+    mode: '0644'
+
+- name: remove the driver packages
+  file:
+    path: /usr/bin/nvidia-smi
+    state: absent
+  when: stub_driver_matches | default(true) | bool
+
+- name: create persistenced override dir
+  file:
+    path: /etc/systemd/system/nvidia-persistenced.service.d
+    state: directory
+    mode: '0755'
+
+- name: configure persistenced service to turn on persistence mode
+  copy:
+    dest: /etc/systemd/system/nvidia-persistenced.service.d/override.conf
+    content: "[Service]\n"
+    mode: '0644'
+
+- name: set module parameters
+  copy:
+    dest: "{{ nvidia_driver_module_file | default('/etc/modprobe.d/nvidia.conf') }}"
+    content: "\n"
+    mode: '0644'

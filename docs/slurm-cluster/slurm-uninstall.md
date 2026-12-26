@@ -29,7 +29,7 @@ on every host in the inventory, compute nodes first:
 ansible-playbook playbooks/slurm-cluster/slurm-remove.yml -e slurm_remove_confirm=true
 ```
 
-It leaves the NVIDIA driver, CUDA, Enroot/Pyxis, MariaDB and the monitoring
+By default it leaves the NVIDIA driver, CUDA, Enroot/Pyxis, MariaDB and the monitoring
 stack in place, and it keeps the accounting database and the shared state on
 `/sw`. It does not yet revert the kernel command line, the logind setting or
 the SSH unit's DeviceAllow drop-in; undo those by hand as described below.
@@ -39,6 +39,13 @@ These variables change what it removes:
 |---|---|---|
 | `slurm_remove_confirm` | `false` | Must be `true`, or the playbook stops before changing anything |
 | `slurm_remove_munge` | `true` | Stop munge, remove the package and `/etc/munge` |
+| `slurm_remove_driver` | `false` | Also remove the NVIDIA driver packages with `nvidia.nvidia_driver`, on hosts that have `nvidia-smi` and are not DGX OS. Only a driver installed from the Ubuntu (Canonical) packages is removed: on Red Hat family hosts, and with `nvidia_driver_ubuntu_install_from_cuda_repo`, the role would install kernel packages and blacklist nouveau first, so the playbook fails on those hosts instead. It also fails, and leaves the module options and the `nvidia-persistenced` override in place, when `nvidia-smi` is still there afterwards, for example because `nvidia_driver_branch` or `nvidia_driver_ubuntu_use_open_kernel_modules` does not match the installed driver. CUDA, DCGM, Fabric Manager and the container toolkit stay, and services that need the driver, such as dcgm-exporter, fail until a driver is installed again. Reboot afterwards |
+
+With `slurm_remove_driver`, `nvidia.nvidia_driver` purges the driver packages
+with apt's `--auto-remove`, which also removes every other automatically installed package that nothing depends
+on any more, including ones that were unneeded before the driver was removed.
+`apt-get -s autoremove` on the host shows those beforehand; mark any of them to
+keep with `apt-mark manual <package>`.
 
 Hosts installed with `slurm_build_once` have no build tree to run
 `make uninstall` from. The playbook removes their Slurm files using the list
