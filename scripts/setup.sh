@@ -23,6 +23,8 @@ MARKUPSAFE_VERSION="${MARKUPSAFE_VERSION:-3.0.2}"  # MarkupSafe version
 PIP="${PIP:-pip3}"                              # Pip binary to use
 PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"    # Python3 path
 VENV_DIR="${VENV_DIR:-/opt/deepops/env}"        # Path to python virtual environment to create
+DEEPOPS_OFFLINE="${DEEPOPS_OFFLINE:-0}"          # 1 = air-gapped: no PyPI, Galaxy or Git downloads
+DEEPOPS_OFFLINE_WHEELS="${DEEPOPS_OFFLINE_WHEELS:-}"  # Python wheel directory used when DEEPOPS_OFFLINE=1
 
 ###
 
@@ -36,6 +38,16 @@ PROXY_USE=`grep -v ^# ${SCRIPT_DIR}/deepops/proxy.sh 2>/dev/null | grep -v ^$ | 
 
 # Disable interactive prompts from Apt
 export DEBIAN_FRONTEND=noninteractive
+
+# Offline mode: install Python packages only from the bundled wheel directory
+if [ "${DEEPOPS_OFFLINE}" = "1" ] ; then
+    if [ -z "${DEEPOPS_OFFLINE_WHEELS}" ] || [ ! -d "${DEEPOPS_OFFLINE_WHEELS}" ] ; then
+        echo "ERROR: DEEPOPS_OFFLINE=1 needs DEEPOPS_OFFLINE_WHEELS set to the bundle's wheels directory" >&2
+        exit 1
+    fi
+    export PIP_NO_INDEX=1
+    export PIP_FIND_LINKS="$(cd "${DEEPOPS_OFFLINE_WHEELS}" && pwd)"
+fi
 
 # Exit if run as root
 if [ $(id -u) -eq 0 ] ; then
@@ -151,7 +163,15 @@ if grep -i deepops README.md >/dev/null 2>&1 ; then
 fi
 
 # Install Ansible Galaxy roles
-if command -v ansible-galaxy &> /dev/null ; then
+if [ "${DEEPOPS_OFFLINE}" = "1" ] ; then
+    # Offline: the air-gap bundle ships Galaxy content already installed.
+    if [ -n "$(ls -A "${ROOT_DIR}/roles/galaxy" 2>/dev/null)" ] && [ -n "$(ls -A "${ROOT_DIR}/collections" 2>/dev/null)" ] ; then
+        echo "Offline mode: using bundled Ansible Galaxy roles and collections"
+    else
+        echo "ERROR: DEEPOPS_OFFLINE=1 but roles/galaxy or collections is empty; build the bundle with scripts/airgap/bundle.sh" >&2
+        exit 1
+    fi
+elif command -v ansible-galaxy &> /dev/null ; then
     echo "Updating Ansible Galaxy roles..."
     initial_dir="$(pwd)"
     roles_path="${ROOT_DIR}/roles/galaxy"
@@ -173,7 +193,14 @@ else
 fi
 
 # Update submodules
-if command -v git &> /dev/null ; then
+if [ "${DEEPOPS_OFFLINE}" = "1" ] ; then
+    if [ -n "$(ls -A "${ROOT_DIR}/submodules/kubespray" 2>/dev/null)" ] ; then
+        echo "Offline mode: using bundled Git submodules"
+    else
+        echo "ERROR: DEEPOPS_OFFLINE=1 but submodules/kubespray is empty; build the bundle with scripts/airgap/bundle.sh" >&2
+        exit 1
+    fi
+elif command -v git &> /dev/null ; then
     as_user git submodule update --init
 else
     echo "ERROR: Unable to update Git submodules, 'git' command not found"

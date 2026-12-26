@@ -1,0 +1,36 @@
+---
+# Point every host's apt at the air-gap mirror before deploying.
+#   ansible-playbook -e @config/airgap.yml playbooks/airgap/apt-mirror-client.yml
+# Runs scripts/airgap/apt-client.sh on each host; see that script for what it
+# changes and docs/airgap/slurm-cluster.md for how to undo it.
+- hosts: "{{ hostlist | default('all') }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: check that airgap_mirror_url is set
+      assert:
+        that:
+          - airgap_mirror_url is defined
+          - "'CHANGE_ME' not in airgap_mirror_url"
+        fail_msg: "Pass the bundle's airgap.yml with -e @config/airgap.yml and set airgap_mirror_host"
+
+    - name: gather network facts
+      setup:
+        gather_subset: ["!all", "!min", "network"]
+
+    # deepops_hosts maps node names to the default-route interface. Without a
+    # default route the names are left out of /etc/hosts and the NFS mount in
+    # slurm-cluster.yml fails much later, so stop here instead.
+    - name: check that node names will resolve
+      assert:
+        that:
+          - ansible_default_ipv4.interface is defined or (hosts_network_interface | default('') | length > 0)
+        fail_msg: >-
+          {{ inventory_hostname }} has no default route. Set hosts_network_interface in
+          config/airgap.yml to the interface that carries cluster traffic
+          (see docs/airgap/slurm-cluster.md).
+
+    - name: point apt at the air-gap mirror
+      script: "{{ playbook_dir }}/../../scripts/airgap/apt-client.sh {{ airgap_mirror_url | quote }}"
+      register: apt_client
+      changed_when: "'disabled' in apt_client.stdout"
