@@ -21,3 +21,12 @@ old_nvidia_driver_ubuntu_cuda_repo_gpgkey_id: "7fa2af80"
 nvidia_driver_ubuntu_cuda_repo_baseurl: "https://developer.download.nvidia.com/compute/cuda/repos/{{ _ubuntu_repo_dir }}"
 nvidia_driver_ubuntu_cuda_keyring_package: "cuda-keyring_1.1-1_all.deb"
 nvidia_driver_ubuntu_cuda_keyring_url: "{{ nvidia_driver_ubuntu_cuda_repo_baseurl }}/{{ nvidia_driver_ubuntu_cuda_keyring_package }}"
+
+# Set nvidia_driver_ubuntu_cuda_repo_gpgkey_url to use a mirrored CUDA
+# repository (for example in an air-gapped site) instead of the cuda-keyring
+# package. The mirror lives at nvidia_driver_ubuntu_cuda_repo_baseurl and is
+# a flat repository ("deb <baseurl> /"). Empty keeps the default behaviour.
+nvidia_driver_ubuntu_cuda_repo_gpgkey_url: ""
+nvidia_driver_ubuntu_cuda_mirror_keyring_ascii_path: "/usr/share/keyrings/cuda-mirror-keyring.asc"
+nvidia_driver_ubuntu_cuda_mirror_keyring_path: "/usr/share/keyrings/cuda-mirror-keyring.gpg"
+nvidia_driver_ubuntu_cuda_mirror_apt_source_path: "/etc/apt/sources.list.d/cuda-mirror.list"
