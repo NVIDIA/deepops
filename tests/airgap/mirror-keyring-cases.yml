@@ -1,0 +1,97 @@
+---
+# Cases for one role; included by mirror-keyring.yml with role_under_test set.
+- name: "{{ role_under_test }} | start without key, keyring or apt source"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /usr/share/keyrings/cuda-mirror-keyring.asc
+    - /usr/share/keyrings/cuda-mirror-keyring.gpg
+    - /etc/apt/sources.list.d/cuda-mirror.list
+
+- name: "{{ role_under_test }} | first run: key downloaded, gpg fails"
+  environment:
+    PATH: "{{ fake_gpg_dir }}:{{ ansible_env.PATH }}"
+  block:
+    - name: "{{ role_under_test }} | run install-ubuntu with the failing gpg"
+      ansible.builtin.include_role:
+        name: "{{ playbook_dir }}/../../roles/{{ role_under_test }}"
+        tasks_from: install-ubuntu
+
+    - name: "{{ role_under_test }} | record that the first run passed"
+      ansible.builtin.set_fact:
+        first_run_failed: false
+  rescue:
+    - name: "{{ role_under_test }} | record that the first run failed"
+      ansible.builtin.set_fact:
+        first_run_failed: true
+
+- name: "{{ role_under_test }} | read the state the first run left"
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /usr/share/keyrings/cuda-mirror-keyring.asc
+    - /usr/share/keyrings/cuda-mirror-keyring.gpg
+  register: after_first
+
+- name: "{{ role_under_test }} | check the first run left the key and an empty keyring"
+  ansible.builtin.assert:
+    that:
+      - first_run_failed
+      - after_first.results[0].stat.exists
+      - after_first.results[1].stat.exists
+      - after_first.results[1].stat.size == 0
+    fail_msg: "harness: the simulated gpg failure did not leave the expected state"
+
+- name: "{{ role_under_test }} | rerun with a working gpg"
+  ansible.builtin.include_role:
+    name: "{{ playbook_dir }}/../../roles/{{ role_under_test }}"
+    tasks_from: install-ubuntu
+
+- name: "{{ role_under_test }} | read the keyring after the rerun"
+  ansible.builtin.stat:
+    path: /usr/share/keyrings/cuda-mirror-keyring.gpg
+  register: after_rerun
+
+- name: "{{ role_under_test }} | check the rerun wrote the keyring"
+  ansible.builtin.assert:
+    that:
+      - after_rerun.stat.exists
+      - after_rerun.stat.size > 0
+
+- name: "{{ role_under_test }} | converged rerun"
+  ansible.builtin.include_role:
+    name: "{{ playbook_dir }}/../../roles/{{ role_under_test }}"
+    tasks_from: install-ubuntu
+
+- name: "{{ role_under_test }} | read the keyring after the converged rerun"
+  ansible.builtin.stat:
+    path: /usr/share/keyrings/cuda-mirror-keyring.gpg
+  register: after_converged
+
+- name: "{{ role_under_test }} | check the converged rerun left the keyring alone"
+  ansible.builtin.assert:
+    that:
+      - after_converged.stat.mtime == after_rerun.stat.mtime
+      - after_converged.stat.checksum == after_rerun.stat.checksum
+
+- name: "{{ role_under_test }} | delete the keyring"
+  ansible.builtin.file:
+    path: /usr/share/keyrings/cuda-mirror-keyring.gpg
+    state: absent
+
+- name: "{{ role_under_test }} | rerun after the keyring was deleted"
+  ansible.builtin.include_role:
+    name: "{{ playbook_dir }}/../../roles/{{ role_under_test }}"
+    tasks_from: install-ubuntu
+
+- name: "{{ role_under_test }} | read the keyring after the deletion rerun"
+  ansible.builtin.stat:
+    path: /usr/share/keyrings/cuda-mirror-keyring.gpg
+  register: after_delete
+
+- name: "{{ role_under_test }} | check the keyring was rebuilt"
+  ansible.builtin.assert:
+    that:
+      - after_delete.stat.exists
+      - after_delete.stat.size > 0

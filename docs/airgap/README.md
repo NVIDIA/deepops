@@ -22,7 +22,7 @@ DeepOps supports a number of configuration values for specifying alternate sourc
 
 - [Deploying the NGC-Ready playbook offline](ngc-ready.md)
 - Deploying a Kubernetes cluster offline (TODO)
-- Deploying a Slurm cluster offline (TODO)
+- [Deploying a Slurm cluster offline (Ubuntu)](slurm-cluster.md)
 
 ## Dependency documentation
 

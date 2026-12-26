@@ -1,0 +1,81 @@
+# Ubuntu packages that playbooks/slurm-cluster.yml installs with the default
+# config. scripts/airgap/bundle.sh downloads these plus all of their
+# dependencies into the base apt repository of the bundle.
+#
+# @DRIVER@ is replaced by NVIDIA_DRIVER_BRANCH. Kernel specific packages
+# (linux-headers-*, linux-tools-*) are added from TARGET_KERNELS.
+# Keep this list in sync when a role starts installing a new package.
+
+# scripts/setup.sh (controller)
+git
+virtualenv
+python3-virtualenv
+python3-venv
+sshpass
+wget
+
+# scripts/airgap/serve.sh (mirror host) and apt module requirements
+ca-certificates
+curl
+gnupg
+python3-apt
+
+# playbooks/bootstrap
+python3-minimal
+python3-setuptools
+python3-pip
+sudo
+
+# roles/facts, roles/deepops_chrony
+pciutils
+chrony
+tzdata
+
+# roles/nfs, roles/rsyslog_*
+nfs-common
+nfs-kernel-server
+rsyslog
+
+# nvidia.nvidia_driver (Canonical packages, the default on Ubuntu)
+nvidia-headless-@DRIVER@-server
+nvidia-utils-@DRIVER@-server
+nvidia-headless-no-dkms-@DRIVER@-server
+nvidia-kernel-source-@DRIVER@-server
+dkms
+
+# roles/slurm (build.yml, hwloc.yml, pmix.yml, munge.yml, controller.yml, compute.yml)
+build-essential
+libmunge-dev
+libmariadb-dev
+libmariadbclient-dev-compat
+libpam0g-dev
+libdbus-1-dev
+ruby-dev
+libev-dev
+libevent-dev
+zlib1g
+zlib1g-dev
+pandoc
+munge
+mariadb-server
+python3-mysqldb
+s-nail
+ssmtp
+numactl
+linux-tools-common
+
+# roles/lmod, roles/nvidia_hpc_sdk
+bash
+tcsh
+lmod
+gcc
+g++
+
+# nvidia.enroot, roles/pyxis
+bash-completion
+pigz
+bsdmainutils
+apparmor
+
+# docker modules used by the registry and monitoring roles
+python3-docker
