@@ -1,0 +1,24 @@
+---
+# Stand-in for roles/facts in the playbook tests, driven by run-tests.sh. The
+# same steps, but the custom facts go to <fake state>/facts.d instead of
+# /etc/ansible/facts.d, so no root is needed. As with the real role, a dry run
+# creates no fact directory and copies no fact file, so a new host gathers no
+# GPU fact. facts_stub_files lists the fact files to install: the real
+# gpus.fact, which counts the GPUs that the fake lspci lists.
+- name: create fact directory
+  file:
+    path: "{{ fake_state }}/facts.d"
+    state: directory
+    mode: 0755
+
+- name: custom facts
+  copy:
+    src: "{{ item }}"
+    dest: "{{ fake_state }}/facts.d/"
+    mode: 0755
+  loop: "{{ facts_stub_files | default([role_path ~ '/../../../../roles/facts/files/gpus.fact']) }}"
+
+- name: regather local facts
+  setup:
+    filter: ansible_local
+    fact_path: "{{ fake_state }}/facts.d"

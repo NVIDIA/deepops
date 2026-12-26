@@ -1,0 +1,30 @@
+---
+# Fabric Manager for NVSwitch systems (HGX/DGX H100, H200, B200, B300).
+# Runs after the driver and the CUDA repository are in place.
+- hosts: "{{ hostlist | default('all') }}"
+  become: true
+  tags:
+  - nvidia
+  - nvidia_fabric_manager
+  tasks:
+    # The opt-in is read per host here as well as in slurm-cluster.yml, so
+    # running this playbook on its own leaves the hosts that did not opt in
+    # untouched.
+    - name: install Fabric Manager on hosts that opted in
+      when: nvidia_fabric_manager_install | default(false) | bool
+      block:
+        - name: install custom facts
+          include_role:
+            name: facts
+
+        # A dry run only simulates copying the custom facts, so a new host has
+        # no GPU count yet. Such a host goes on to the role's own dry run, which
+        # reads the loaded driver and reports what a real run would do. A real
+        # run still fails here when the GPU fact is missing.
+        - name: install Fabric Manager
+          include_role:
+            name: nvidia_fabric_manager
+          when: >-
+            (ansible_check_mode and ansible_local['gpus'] is not defined)
+            or ansible_local['gpus']['count']
+  environment: "{{proxy_env if proxy_env is defined else{}}}"

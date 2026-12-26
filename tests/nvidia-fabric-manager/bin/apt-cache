@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+"""Fake apt-cache: "apt-cache madison NAME" lists $FAKE_STATE/repo.json.
+
+Versions print in the order repo.json gives them (newest first, as madison
+does), in madison's "name | version | source" layout.
+"""
+import json
+import os
+import sys
+
+if len(sys.argv) != 3 or sys.argv[1] != "madison":
+    sys.stderr.write("fake apt-cache only supports madison NAME\n")
+    sys.exit(2)
+name = sys.argv[2]
+with open(os.path.join(os.environ["FAKE_STATE"], "repo.json")) as f:
+    repo = json.load(f)
+for version in repo.get(name, []):
+    print("%10s | %s | file:/fake-repo ./ Packages" % (name, version))

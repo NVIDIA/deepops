@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+"""Fake nvidia-smi for the offline harness: "nvidia-smi -q" prints a fixture.
+
+FAKE_SMI is a comma-separated list of fixture names (fixtures/<name>.txt). Each
+call prints the next one and the last repeats, so "training,all-ready" models
+a fabric that finishes training on the second probe. FAKE_SMI_RC sets the exit
+code. FAKE_SSH_GUARD=1 models an ssh session that the Slurm login setup keeps
+away from the GPU devices: nvidia-smi then finds no GPU, as it does on such a
+node. Every call is logged to $FAKE_STATE/calls.log.
+"""
+import os
+import sys
+
+here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+state = os.environ["FAKE_STATE"]
+with open(os.path.join(state, "calls.log"), "a") as log:
+    log.write("nvidia-smi %s\n" % " ".join(sys.argv[1:]))
+if sys.argv[1:] != ["-q"]:
+    sys.stderr.write("fake nvidia-smi only supports -q\n")
+    sys.exit(2)
+if os.environ.get("FAKE_SSH_GUARD") == "1":
+    print("No devices were found")
+    sys.exit(6)
+
+names = os.environ.get("FAKE_SMI", "all-ready").split(",")
+counter = os.path.join(state, "smi.count")
+calls = 0
+if os.path.exists(counter):
+    with open(counter) as f:
+        calls = int(f.read())
+with open(counter, "w") as f:
+    f.write(str(calls + 1))
+name = names[min(calls, len(names) - 1)]
+with open(os.path.join(here, "fixtures", name + ".txt")) as f:
+    sys.stdout.write(f.read())
+sys.exit(int(os.environ.get("FAKE_SMI_RC", "0")))

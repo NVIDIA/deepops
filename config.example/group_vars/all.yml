@@ -144,6 +144,14 @@ nvidia_driver_force_install: false
 nvidia_driver_branch: "580"
 # Set true on Ubuntu systems that require NVIDIA open kernel modules.
 nvidia_driver_ubuntu_use_open_kernel_modules: false
+# NVSwitch systems (HGX/DGX H100, H200, B200, B300) need Fabric Manager, or CUDA
+# cannot use the GPUs. B200 and B300 (NVLink 5) also need nvlsm and the open
+# kernel modules above. Installed on slurm-node by playbooks/slurm-cluster.yml.
+# Read per host: on a cluster that also has PCIe GPU nodes, keep false here and
+# set true in group_vars or host_vars for the NVSwitch hosts only. See
+# docs/slurm-cluster/fabric-manager.md.
+nvidia_fabric_manager_install: false
+nvidia_fabric_manager_nvlink5: false
 
 
 ################################################################################

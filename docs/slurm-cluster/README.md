@@ -61,6 +61,8 @@ Instructions for deploying a GPU cluster with Slurm
 
 4. If running on a cluster where you intend to configure [Multi-Instance GPU](https://www.nvidia.com/en-us/technologies/multi-instance-gpu/), consult the [Slurm NVML documentation](./nvml.md).
 
+   If some compute nodes are NVSwitch systems (HGX or DGX H100, H200, B200, B300), turn on Fabric Manager for those hosts only. See [Fabric Manager](./fabric-manager.md).
+
 4. Verify the configuration.
 
    ```bash

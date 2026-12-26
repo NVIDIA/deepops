@@ -1,0 +1,43 @@
+---
+name: test nvidia fabric manager role
+# Offline: fake apt and systemd modules and a fake nvidia-smi stand in for an
+# NVSwitch host, so the readiness and package checks and the playbook entry
+# point run without a GPU.
+on:
+  push:
+    paths:
+      - 'roles/nvidia_fabric_manager/**'
+      - 'roles/facts/**'
+      - 'playbooks/nvidia-software/nvidia-fabric-manager.yml'
+      - 'tests/nvidia-fabric-manager/**'
+      - '.github/workflows/fabric-manager-tests.yml'
+  pull_request:
+    paths:
+      - 'roles/nvidia_fabric_manager/**'
+      - 'roles/facts/**'
+      - 'playbooks/nvidia-software/nvidia-fabric-manager.yml'
+      - 'tests/nvidia-fabric-manager/**'
+      - '.github/workflows/fabric-manager-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: check out repo
+        uses: actions/checkout@v4
+
+      - name: set up python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install dependencies
+        run: python3 -m pip install ansible==10.7.0
+
+      - name: run filter unit tests
+        run: python3 -m unittest discover -s tests/nvidia-fabric-manager -v
+
+      - name: run role harness
+        run: bash tests/nvidia-fabric-manager/run-tests.sh

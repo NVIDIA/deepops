@@ -1,0 +1,61 @@
+---
+- name: fail on unsupported distributions
+  fail:
+    msg: "nvidia_fabric_manager supports Ubuntu only"
+  when: ansible_distribution != 'Ubuntu'
+
+- name: fail when NVLink 5 systems use the proprietary kernel modules
+  fail:
+    msg: >-
+      B200 and B300 (NVLink 5) only work with the open GPU kernel modules.
+      Set nvidia_driver_ubuntu_use_open_kernel_modules: true and reinstall the driver.
+  when:
+    - nvidia_fabric_manager_nvlink5 | bool
+    - not (nvidia_driver_ubuntu_use_open_kernel_modules | default(false) | bool)
+
+# The version of the loaded module, not of the module on disk: Fabric Manager
+# refuses to start against a driver of another version. Read-only, so it runs
+# in check mode too: the packages depend on it.
+- name: read the loaded driver version
+  command: "cat {{ nvidia_fabric_manager_driver_version_file }}"
+  register: nvidia_fabric_manager_driver_version
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: remember the driver version
+  set_fact:
+    nvidia_fabric_manager_driver: "{{ nvidia_fabric_manager_driver_version.stdout | default('') | trim }}"
+
+- name: fail when the driver version is unknown
+  fail:
+    msg: >-
+      Could not read the NVIDIA driver version of the loaded module from
+      {{ nvidia_fabric_manager_driver_version_file }} (got "{{ nvidia_fabric_manager_driver }}").
+      Install and load the driver (reboot after installing it) before Fabric Manager.
+  when:
+    - nvidia_fabric_manager_driver is not match('^[0-9]+[.][0-9]+([.][0-9]+)?$')
+    - not (ansible_check_mode and nvidia_fabric_manager_driver == '')
+
+- name: fail on driver branches with a standalone Fabric Manager
+  fail:
+    msg: >-
+      Driver {{ nvidia_fabric_manager_driver }} is loaded. From driver branch 620
+      on, Fabric Manager has its own version and is not matched to the driver;
+      this role installs the driver-matched packages of earlier branches only.
+  when:
+    - nvidia_fabric_manager_driver != ''
+    - (nvidia_fabric_manager_driver.split('.')[0] | int) >= 620
+
+# In a dry run on a new host the driver install earlier in the same run only
+# reports what it would do, so there is no driver yet to match packages to.
+- name: skip Fabric Manager in a dry run without a driver
+  debug:
+    msg: >-
+      Dry run: no NVIDIA driver is loaded yet. Fabric Manager is installed
+      and checked on the real run, after the driver.
+  when: ansible_check_mode and nvidia_fabric_manager_driver == ''
+
+- name: install and check Fabric Manager
+  include_tasks: install.yml
+  when: nvidia_fabric_manager_driver != ''

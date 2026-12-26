@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Fake dpkg-query: "dpkg-query -W -f=FORMAT NAME" for $FAKE_STATE/dpkg.json.
+
+Supports the ${Package}, ${Version} and ${db:Status-Status} fields the role
+asks for. An unknown package prints nothing and exits with 1, like dpkg-query.
+"""
+import json
+import os
+import sys
+
+args = sys.argv[1:]
+if len(args) != 3 or args[0] != "-W" or not args[1].startswith("-f="):
+    sys.stderr.write("fake dpkg-query only supports -W -f=FORMAT NAME\n")
+    sys.exit(2)
+fmt, name = args[1][3:], args[2]
+with open(os.path.join(os.environ["FAKE_STATE"], "dpkg.json")) as f:
+    installed = json.load(f)
+if name not in installed:
+    sys.stderr.write("dpkg-query: no packages found matching %s\n" % name)
+    sys.exit(1)
+out = (fmt.replace("${Package}", name)
+          .replace("${Version}", installed[name])
+          .replace("${db:Status-Status}", "installed")
+          .replace("\\n", "\n"))
+sys.stdout.write(out)

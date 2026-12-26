@@ -1,0 +1,15 @@
+---
+# Offline harness for roles/nvidia_fabric_manager, driven by run-tests.sh.
+# library/ replaces the apt and systemd modules and bin/ replaces nvidia-smi
+# and the other commands the role runs; all of them keep state in $FAKE_STATE.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_distribution: Ubuntu
+    nvidia_driver_ubuntu_use_open_kernel_modules: true
+    nvidia_fabric_manager_wait_retries: 3
+    nvidia_fabric_manager_wait_delay: 0
+    nvidia_fabric_manager_driver_version_file: "{{ lookup('env', 'FAKE_STATE') }}/driver_version"
+  roles:
+    - nvidia_fabric_manager
