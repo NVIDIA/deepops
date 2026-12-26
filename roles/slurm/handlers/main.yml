@@ -49,3 +49,18 @@
     name: rsyslog
     state: restarted
   when: ansible_facts.services['rsyslog.service']['state'] | default('') == 'running'
+
+# The same for logind and SSH. The task that notifies the SSH restart also
+# notifies slurm remove daemon-reload, which runs whether or not SSH was
+# running, and first, since handlers run in the order they are listed here.
+- name: slurm remove restart logind
+  service:
+    name: systemd-logind.service
+    state: restarted
+  when: ansible_facts.services['systemd-logind.service']['state'] | default('') == 'running'
+
+- name: slurm remove restart ssh
+  systemd:
+    name: "{{ slurm_remove_ssh_unit }}"
+    state: restarted
+  when: ansible_facts.services[slurm_remove_ssh_unit]['state'] | default('') == 'running'

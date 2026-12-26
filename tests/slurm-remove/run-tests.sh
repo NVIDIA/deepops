@@ -8,20 +8,24 @@
 # remove.yml (extract.py pulls them out) against a fake root under a temporary
 # directory, and check that only the listed files and the directories Slurm
 # owns are removed, that failures are reported, and that a stopped run can be
-# repeated.
+# repeated. The tasks that change files in /etc run as an Ansible play against
+# the fake root, with the removal handlers replaced by a debug message.
 #
 # Needs bash, GNU coreutils and findutils (xargs -d, rmdir
 # --ignore-fail-on-non-empty), make, and python3 with PyYAML and Jinja2.
-# The path checks also need ansible-playbook; they are skipped without it.
+# The path checks and the host settings cases also need ansible-playbook;
+# they are skipped without it.
 #
 # Usage: tests/slurm-remove/run-tests.sh
-#   REMOVE_YML=path/to/remove.yml runs the cases against another copy of the
-#   task file, for example an older commit's.
+#   REMOVE_YML=path/to/remove.yml and HANDLERS_YML=path/to/main.yml run the
+#   cases against other copies of the task and handler files, for example an
+#   older commit's.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 remove_yml="${REMOVE_YML:-$repo/roles/slurm/tasks/remove.yml}"
+handlers_yml="${HANDLERS_YML:-$repo/roles/slurm/handlers/main.yml}"
 list_task='remove the files listed by the build archive'
 make_task='uninstall Slurm and pam_slurm_adopt with the build tree'
 guard_task='check the directories that are removed recursively'
@@ -120,6 +124,7 @@ tmp_is_empty() {
 }
 
 echo "remove.yml: $remove_yml"
+echo "handlers: $handlers_yml"
 
 echo "static checks"
 body="$(python3 "$here/extract.py" body "$remove_yml" "$list_task")" || exit 2
@@ -376,6 +381,168 @@ else
     else
         no "path checks: the defaults pass" "$(tail -5 "$work/guard.log")"
     fi
+fi
+
+# Write <case>/play.yml: the tasks of remove.yml that contain any of the
+# given strings, with every /etc/ in them moved under <case>/root, and the
+# "slurm remove" handlers as stubs that print "HANDLER-RAN <name>".
+# $1 = case directory, rest = strings
+prepare_play() {
+    local d="$1"
+    shift
+    {
+        echo '- hosts: localhost'
+        echo '  connection: local'
+        echo '  gather_facts: false'
+        echo '  tasks:'
+        echo '    - name: set the service facts of the case'
+        echo '      set_fact:'
+        echo '        cacheable: true'
+        echo '        services: "{{ case_services }}"'
+        python3 "$here/extract.py" mentioning "$remove_yml" "$@" \
+            | sed "s|/etc/|$d/root/etc/|g; s/^/    /" || return 1
+        echo '  handlers:'
+        python3 "$here/extract.py" handler-stubs "$handlers_yml" 'slurm remove ' \
+            | sed 's/^/    /' || return 1
+    } > "$d/play.yml"
+}
+
+# Run <case>/play.yml with the given service facts. update-grub and
+# grub2-mkconfig are stubs that log to <case>/grub.log. Sets rc, out, and ran
+# (the handlers that ran, comma-separated, in order).
+# $1 = case directory, rest = UNIT=STATE
+run_play() {
+    local d="$1" cmd
+    shift
+    mkdir -p "$d/bin"
+    for cmd in update-grub grub2-mkconfig; do
+        printf '#!/bin/sh\necho %s >> %s\n' "$cmd" "$d/grub.log" > "$d/bin/$cmd"
+        chmod +x "$d/bin/$cmd"
+    done
+    python3 -c '
+import json, sys
+services = {}
+for pair in sys.argv[1:]:
+    unit, state = pair.split("=", 1)
+    services[unit] = {"name": unit, "state": state, "status": "enabled", "source": "systemd"}
+print(json.dumps({"case_services": services, "slurm_remove_ssh_unit": "ssh.service",
+                  "ansible_os_family": "Debian"}))
+' "$@" > "$d/vars.json"
+    out="$(cd "$d" && PATH="$d/bin:$PATH" ANSIBLE_NOCOLOR=1 ANSIBLE_LOCALHOST_WARNING=False \
+        ANSIBLE_INVENTORY_UNPARSED_WARNING=False \
+        ansible-playbook -i localhost, -e @"$d/vars.json" "$d/play.yml" 2>&1)"
+    rc=$?
+    ran="$(printf '%s\n' "$out" | grep -o 'HANDLER-RAN [^"]*' | sed 's/^HANDLER-RAN //' | paste -sd, -)"
+}
+
+# $1 = task name; prints how that task ended in the last run_play: ok,
+# changed, skipping or fatal (nothing if it did not run at all)
+task_status() {
+    printf '%s\n' "$out" | awk -v t="TASK [$1]" '
+        index($0, t) == 1 { found = 1; next }
+        found && /^(ok|changed|skipping|fatal):/ { sub(/:.*/, ""); print; exit }'
+}
+
+# $1 = case name; reports the status, the handlers that ran and the errors
+play_failed() {
+    no "$1" "rc=$rc ran='$ran': $(printf '%s\n' "$out" | grep -E 'fatal|ERROR' | head -3 | tr '\n' ' ')"
+}
+
+echo "host settings"
+if ! command -v ansible-playbook > /dev/null; then
+    skip "host settings" "ansible-playbook not found"
+else
+    # Controllers and hosts booted with systemd-boot can lack /etc/default/grub.
+    d="$(new_case grub-missing)"
+    mkdir -p "$d/root/etc"
+    prepare_play "$d" /etc/default/grub update-grub
+    run_play "$d" systemd-logind.service=running
+    status="$(task_status 'remove the cgroup options from the kernel command line')"
+    if [ "$rc" -eq 0 ] && [ "$status" = skipping ] && [ ! -e "$d/root/etc/default/grub" ] \
+        && [ ! -e "$d/grub.log" ]; then
+        ok "no /etc/default/grub: the edit is skipped and update-grub does not run"
+    else
+        play_failed "no /etc/default/grub: the edit is skipped and update-grub does not run (edit: '$status')"
+    fi
+
+    d="$(new_case grub)"
+    mkdir -p "$d/root/etc/default"
+    printf '%s\n' 'GRUB_DEFAULT=0' 'GRUB_CMDLINE_LINUX=""' > "$d/expected"
+    { cat "$d/expected"; echo 'GRUB_CMDLINE_LINUX="${GRUB_CMDLINE_LINUX} cgroup_enable=memory swapaccount=1"'; } \
+        > "$d/root/etc/default/grub"
+    prepare_play "$d" /etc/default/grub update-grub
+    run_play "$d" systemd-logind.service=running
+    if [ "$rc" -eq 0 ] && cmp -s "$d/expected" "$d/root/etc/default/grub" \
+        && [ "$(cat "$d/grub.log" 2>/dev/null)" = update-grub ]; then
+        ok "/etc/default/grub: the cgroup line goes and update-grub runs"
+    else
+        play_failed "/etc/default/grub: the cgroup line goes and update-grub runs"
+    fi
+
+    # Minimal hosts can have only /usr/lib/systemd/logind.conf.
+    d="$(new_case logind-missing)"
+    mkdir -p "$d/root/etc/systemd"
+    prepare_play "$d" /etc/systemd/logind.conf
+    run_play "$d" systemd-logind.service=running
+    if [ "$rc" -eq 0 ] && [ ! -e "$d/root/etc/systemd/logind.conf" ] && [ -z "$ran" ]; then
+        ok "no /etc/systemd/logind.conf: nothing changes"
+    else
+        play_failed "no /etc/systemd/logind.conf: nothing changes"
+    fi
+
+    d="$(new_case logind)"
+    mkdir -p "$d/root/etc/systemd"
+    printf '%s\n' '[Login]' '#KillUserProcesses=no' 'RemoveIPC=no' '#InhibitorsMax=8192' \
+        > "$d/root/etc/systemd/logind.conf"
+    sed 's/^RemoveIPC=no$/#RemoveIPC=yes/' "$d/root/etc/systemd/logind.conf" > "$d/expected"
+    prepare_play "$d" /etc/systemd/logind.conf
+    run_play "$d" systemd-logind.service=running
+    if [ "$rc" -eq 0 ] && cmp -s "$d/expected" "$d/root/etc/systemd/logind.conf" \
+        && [ "$ran" = "slurm remove restart logind" ]; then
+        ok "logind.conf: RemoveIPC=no goes back to #RemoveIPC=yes and logind restarts"
+    else
+        play_failed "logind.conf: RemoveIPC=no goes back to #RemoveIPC=yes and logind restarts"
+    fi
+
+    # The handlers restart logind and SSH only when they were running, so the
+    # removal does not start a service that was stopped on purpose.
+    d="$(new_case logind-stopped)"
+    mkdir -p "$d/root/etc/systemd"
+    printf '%s\n' '[Login]' 'RemoveIPC=no' > "$d/root/etc/systemd/logind.conf"
+    printf '%s\n' '[Login]' '#RemoveIPC=yes' > "$d/expected"
+    prepare_play "$d" /etc/systemd/logind.conf
+    run_play "$d" systemd-logind.service=stopped
+    if [ "$rc" -eq 0 ] && cmp -s "$d/expected" "$d/root/etc/systemd/logind.conf" && [ -z "$ran" ]; then
+        ok "logind.conf with logind stopped: the file changes, logind is not restarted"
+    else
+        play_failed "logind.conf with logind stopped: the file changes, logind is not restarted"
+    fi
+
+    # The drop-in as "systemctl set-property ssh.service DeviceAllow=/dev/nvidiactl"
+    # writes it. systemd is reloaded whether or not SSH was running.
+    for state in running stopped absent; do
+        case "$state" in
+            running) label="ssh running: systemd reloads, then ssh restarts"
+                     want="slurm remove daemon-reload,slurm remove restart ssh" ;;
+            stopped) label="ssh stopped: systemd reloads, ssh is not restarted"
+                     want="slurm remove daemon-reload" ;;
+            absent)  label="no ssh unit in the service facts: systemd reloads, ssh is not restarted"
+                     want="slurm remove daemon-reload" ;;
+        esac
+        d="$(new_case "deviceallow-$state")"
+        dropin="$d/root/etc/systemd/system.control/ssh.service.d/50-DeviceAllow.conf"
+        mkdir -p "$(dirname "$dropin")"
+        printf '%s\n' '# This is a drop-in unit file extension, created via "systemctl set-property"' \
+            '# or an equivalent operation. Do not edit.' '[Service]' 'DeviceAllow=' \
+            'DeviceAllow=/dev/nvidiactl rwm' > "$dropin"
+        prepare_play "$d" /etc/systemd/system.control/
+        if [ "$state" = absent ]; then run_play "$d"; else run_play "$d" "ssh.service=$state"; fi
+        if [ "$rc" -eq 0 ] && [ ! -e "$dropin" ] && [ "$ran" = "$want" ]; then
+            ok "DeviceAllow drop-in, $label"
+        else
+            play_failed "DeviceAllow drop-in, $label"
+        fi
+    done
 fi
 
 echo

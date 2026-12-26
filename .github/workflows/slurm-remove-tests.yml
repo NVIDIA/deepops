@@ -2,17 +2,20 @@
 name: test slurm removal tasks
 # The slurm role is excluded from the molecule CI because it needs systemd
 # services a container cannot run. tests/slurm-remove/run-tests.sh runs the
-# shell tasks of roles/slurm/tasks/remove.yml against a fake root, so run it
-# whenever that file or the tests change.
+# shell tasks of roles/slurm/tasks/remove.yml against a fake root, and the
+# tasks that change /etc with the role's removal handlers, so run it whenever
+# those files or the tests change.
 on:
   push:
     paths:
       - 'roles/slurm/tasks/remove.yml'
+      - 'roles/slurm/handlers/main.yml'
       - 'tests/slurm-remove/**'
       - '.github/workflows/slurm-remove-tests.yml'
   pull_request:
     paths:
       - 'roles/slurm/tasks/remove.yml'
+      - 'roles/slurm/handlers/main.yml'
       - 'tests/slurm-remove/**'
       - '.github/workflows/slurm-remove-tests.yml'
   workflow_dispatch:
