@@ -31,6 +31,11 @@ class TestSlurmParsers(unittest.TestCase):
         self.assertEqual((total, avail, unavail), (3, 3, 0))
         self.assertEqual(states["idle"], 1)
 
+    def test_sinfo_states_planned_is_available(self):
+        out = "node1 planned\nnode2 allocated\n"
+        total, avail, unavail, _ = validate_slurm.parse_sinfo_states(out)
+        self.assertEqual((total, avail, unavail), (2, 2, 0))
+
     def test_sinfo_states_down_and_flags(self):
         out = "node1 idle\nnode2 down*\nnode3 drained\n"
         total, avail, unavail, states = validate_slurm.parse_sinfo_states(out)

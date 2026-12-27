@@ -25,6 +25,9 @@ import shutil
 import subprocess
 import sys
 
+# "planned" is an idle node the backfill scheduler holds for a pending job.
+AVAILABLE_STATES = ("idle", "mixed", "allocated", "completing", "planned")
+
 
 def run(cmd, timeout=60):
     """Run a command, returning (rc, stdout, stderr) without raising."""
@@ -67,8 +70,7 @@ def parse_sinfo_states(output):
     nodes = parse_sinfo_node_states(output)
     for state in nodes.values():
         states[state] = states.get(state, 0) + 1
-    available_states = ("idle", "mixed", "allocated", "completing")
-    available = sum(states.get(s, 0) for s in available_states)
+    available = sum(states.get(s, 0) for s in AVAILABLE_STATES)
     total = len(nodes)
     return total, available, total - available, states
 
@@ -175,7 +177,7 @@ def main():
         if unavail and not args.allow_unavailable_nodes:
             result["failures"].append(
                 "%d node(s) unavailable: %s"
-                % (unavail, ", ".join(sorted(k for k in states if k not in ("idle", "mixed", "allocated", "completing"))))
+                % (unavail, ", ".join(sorted(k for k in states if k not in AVAILABLE_STATES)))
             )
 
     gres_output = ""
