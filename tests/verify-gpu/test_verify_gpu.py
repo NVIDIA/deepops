@@ -15,7 +15,7 @@ ROOT = Path(os.environ.get("DEEPOPS_TEST_ROOT", Path(__file__).resolve().parents
 
 
 class VerifyGPU(unittest.TestCase):
-    def run_script(self, capacities):
+    def run_script(self, capacities, sriov_nodes=()):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name in ("scripts/k8s/verify_gpu.sh", "scripts/common.sh",
@@ -40,12 +40,17 @@ case "$*" in
 esac
 ''')
             mock.chmod(0o755)
-            capacity = "".join(
-                "Name: fixture-node\nCapacity:\n cpu: 8\n memory: 32Gi\n"
-                + ("" if value is None else f" nvidia.com/gpu: {value}\n")
-                + " pods: 110\nAllocatable:\n cpu: 8\n\n"
-                for value in capacities
-            )
+            capacity = ""
+            for node, value in enumerate(capacities):
+                # kubectl prints the resources in alphabetical order.
+                sriov = range(8) if node in sriov_nodes else ()
+                resources = (
+                    " cpu: 8\n ephemeral-storage: 1Ti\n hugepages-1Gi: 0\n hugepages-2Mi: 0\n"
+                    + "".join(f" intel.com/sriov_11{i}: 8\n" for i in sriov)
+                    + " memory: 32Gi\n"
+                    + ("" if value is None else f" nvidia.com/gpu: {value}\n")
+                    + " pods: 110\n")
+                capacity += f"Name: fixture-node\nCapacity:\n{resources}Allocatable:\n{resources}\n"
             env = {**os.environ, "PATH": f"{binary}:/usr/bin:/bin",
                    "CALLS": str(root / "calls"), "CAPACITY": capacity,
                    "PODS": str(sum(value or 0 for value in capacities)),
@@ -77,6 +82,14 @@ esac
                 self.assertIn(f"{count} / {count} GPU Jobs COMPLETED", result.stdout)
                 self.assertTrue(any("create -f" in call for call in calls))
                 self.assertEqual(calls[-1], "delete ns fixture-gpu-verify")
+
+    def test_gpus_listed_after_other_extended_resources_are_counted(self):
+        for capacities, sriov_nodes, count in (([8], [0], 8), ([8, 8], [1], 16)):
+            with self.subTest(capacities=capacities, sriov_nodes=sriov_nodes):
+                result, _, _, _ = self.run_script(capacities, sriov_nodes)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f"Number of Nodes: {len(capacities)}\n", result.stdout)
+                self.assertIn(f"{count} / {count} GPU Jobs COMPLETED", result.stdout)
 
     def test_logs_are_read_once_from_every_completed_pod(self):
         for capacities, count in (([1], 1), ([None, 2, 1], 3)):

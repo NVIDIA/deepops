@@ -25,7 +25,7 @@ echo "job_name=$job_name"
 # Count the number of nodes with GPUs present and the total GPUs across all nodes
 number_gpu_nodes=0
 total_gpus=0
-gpus=`kubectl describe nodes | grep -A7 Capacity | grep nvidia.com/gpu | awk '{print $2}'`
+gpus=`kubectl describe nodes | sed -n '/^Capacity:/,/^Allocatable:/p' | grep nvidia.com/gpu | awk '{print $2}'`
 for node in ${gpus}; do
     echo "Node found with ${node} GPUs"
     let number_gpu_nodes=$number_gpu_nodes+1
