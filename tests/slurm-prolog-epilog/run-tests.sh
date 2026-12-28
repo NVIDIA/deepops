@@ -37,15 +37,18 @@ available=0.0.0-1-available
 missing=0.0.0-2-missing
 nocandidate=0.0.0-3-nocandidate
 
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-
 pass=0
 fail=0
 ok() { printf '  ok   %s\n' "$1"; pass=$((pass + 1)); }
 no() { printf '  FAIL %s\n' "$1"; printf '       %s\n' "${2-}"; fail=$((fail + 1)); }
 skip() { printf '  skip %s (%s)\n' "$1" "$2"; }
 finish() { echo; echo "$pass passed, $fail failed"; [ "$fail" -eq 0 ]; exit; }
+# The script runs without -e so that one failing case does not stop the
+# others; a failed setup step must stop it before apt-get or ansible run.
+setup_failed() { no "test setup" "$1"; finish; }
+
+work="$(mktemp -d)" || setup_failed "mktemp -d failed"
+trap 'rm -rf "$work"' EXIT
 
 echo "prolog_epilog.yml: $tasks_yml"
 
@@ -59,8 +62,9 @@ if ! command -v ansible-playbook > /dev/null; then
 fi
 
 mkdir -p "$work/repo" "$work/apt/lists/partial" "$work/apt/cache/archives/partial" \
-    "$work/apt/sources.list.d" "$work/apt/preferences.d" "$work/apt/apt.conf.d"
-cat > "$work/repo/Packages" <<EOF
+    "$work/apt/sources.list.d" "$work/apt/preferences.d" "$work/apt/apt.conf.d" ||
+    setup_failed "cannot create the APT directories under $work"
+cat > "$work/repo/Packages" <<EOF || setup_failed "cannot write $work/repo/Packages"
 Package: linux-tools-$available
 Version: 1.0
 Architecture: all
@@ -79,10 +83,11 @@ Size: 1000
 Description: names linux-tools-$nocandidate, which no package provides
 
 EOF
-echo "deb [trusted=yes] file:$work/repo ./" > "$work/apt/sources.list"
+echo "deb [trusted=yes] file:$work/repo ./" > "$work/apt/sources.list" ||
+    setup_failed "cannot write $work/apt/sources.list"
 # APT reads APT_CONFIG first and then Dir::Etc::parts and Dir::Etc::main, so
 # pointing those at an empty directory and /dev/null keeps the host's out.
-cat > "$work/apt/apt.conf" <<EOF
+cat > "$work/apt/apt.conf" <<EOF || setup_failed "cannot write $work/apt/apt.conf"
 Dir::Etc::main "/dev/null";
 Dir::Etc::parts "$work/apt/apt.conf.d";
 Dir::Etc::preferences "$work/apt/preferences";
@@ -99,7 +104,7 @@ if ! out="$(apt-get -q update 2>&1)"; then
     finish
 fi
 
-cat > "$work/play.yml" <<EOF
+cat > "$work/play.yml" <<EOF || setup_failed "cannot write $work/play.yml"
 - hosts: localhost
   connection: local
   tasks:
