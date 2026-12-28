@@ -11,7 +11,9 @@
 #
 # APT_CONFIG points apt-get, apt-cache and the apt module at that repository
 # alone, and the cases that would install a package run under --check, so
-# the host's APT sources and packages are not changed.
+# the host's APT sources and packages are not changed. It also replaces the
+# host's apt.conf, apt.conf.d and preferences, so their settings and hooks
+# (APT::Update::Pre-Invoke and the like) do not run.
 #
 # One case runs in a German locale, where apt-cache translates the labels of
 # its output. It is skipped unless apt-cache prints German labels there
@@ -57,7 +59,7 @@ if ! command -v ansible-playbook > /dev/null; then
 fi
 
 mkdir -p "$work/repo" "$work/apt/lists/partial" "$work/apt/cache/archives/partial" \
-    "$work/apt/sources.list.d" "$work/apt/preferences.d"
+    "$work/apt/sources.list.d" "$work/apt/preferences.d" "$work/apt/apt.conf.d"
 cat > "$work/repo/Packages" <<EOF
 Package: linux-tools-$available
 Version: 1.0
@@ -78,7 +80,12 @@ Description: names linux-tools-$nocandidate, which no package provides
 
 EOF
 echo "deb [trusted=yes] file:$work/repo ./" > "$work/apt/sources.list"
+# APT reads APT_CONFIG first and then Dir::Etc::parts and Dir::Etc::main, so
+# pointing those at an empty directory and /dev/null keeps the host's out.
 cat > "$work/apt/apt.conf" <<EOF
+Dir::Etc::main "/dev/null";
+Dir::Etc::parts "$work/apt/apt.conf.d";
+Dir::Etc::preferences "$work/apt/preferences";
 Dir::Etc::sourcelist "$work/apt/sources.list";
 Dir::Etc::sourceparts "$work/apt/sources.list.d";
 Dir::Etc::preferencesparts "$work/apt/preferences.d";
