@@ -31,6 +31,13 @@ reachability (`ansible -m ping`), reports which hosts have NVIDIA PCI
 devices, and reports sshd systemd overrides (see the GPU visibility note
 below).
 
+The `galaxy_dependencies_installed` check compares the versions pinned in
+`roles/requirements.yml` with local installation metadata under
+`roles/galaxy/` and `collections/ansible_collections/`. It lists missing or
+mismatched dependencies even if Ansible bundles a different version. Run the
+doctor in the DeepOps virtual environment so PyYAML is available. This check
+works offline and verifies versions only. It cannot detect modified files.
+
 ## Slurm: `scripts/validation/validate_slurm.py`
 
 Run on any Slurm cluster node after `playbooks/slurm-cluster.yml`:

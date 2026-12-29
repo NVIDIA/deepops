@@ -23,3 +23,15 @@ jobs:
           source /opt/deepops/env/bin/activate
           ansible --version
           python3 -c "from packaging.version import Version; print('packaging OK')"
+
+      - name: verify local Galaxy roles and collections
+        run: |
+          source /opt/deepops/env/bin/activate
+          python3 - <<'PY'
+          from scripts.validation.deepops_doctor import check_galaxy_dependencies
+
+          ok, detail = check_galaxy_dependencies(".")
+          if not ok:
+              raise SystemExit(detail)
+          print(detail)
+          PY
