@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 
 def run(cmd, timeout=120, env=None):
@@ -39,6 +40,59 @@ def run(cmd, timeout=120, env=None):
 def check(checks, name, ok, detail):
     checks.append({"name": name, "ok": bool(ok), "detail": detail})
     return ok
+
+
+def check_galaxy_dependencies(root):
+    """Check the local installs made by setup.sh, excluding bundled collections."""
+    try:
+        import yaml
+    except ImportError:
+        return False, "activate the DeepOps Ansible environment to load PyYAML"
+
+    root = Path(root)
+    try:
+        requirements = yaml.safe_load((root / "roles/requirements.yml").read_text())
+        roles = requirements["roles"]
+        collections = requirements["collections"]
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+        return False, "missing or invalid roles/requirements.yml"
+    if not all(isinstance(items, list) for items in (roles, collections)) or not (roles or collections):
+        return False, "invalid or empty roles/requirements.yml"
+
+    problems = []
+    for kind, entries in (("role", roles), ("collection", collections)):
+        for entry in entries:
+            if not isinstance(entry, dict):
+                return False, f"invalid {kind} pin in roles/requirements.yml"
+            name = entry.get("name")
+            if kind == "role" and not name:
+                name = entry.get("src")
+            if not isinstance(name, str) or "/" in name or not all(name.split(".")):
+                return False, f"invalid {kind} name in roles/requirements.yml"
+            expected = entry.get("version")
+            if not isinstance(expected, str) or not expected:
+                return False, f"missing version for {name} in roles/requirements.yml"
+            try:
+                if kind == "role":
+                    path = root / "roles/galaxy" / name / "meta/.galaxy_install_info"
+                    installed = yaml.safe_load(path.read_text())["version"]
+                else:
+                    namespace, collection = name.split(".")
+                    path = root / "collections/ansible_collections" / namespace / collection
+                    manifest = json.loads((path / "MANIFEST.json").read_text())
+                    installed = manifest["collection_info"]["version"]
+            except FileNotFoundError:
+                problems.append(f"{name} missing (expected {expected})")
+                continue
+            except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+                problems.append(f"{name} unreadable install metadata (expected {expected})")
+                continue
+            if installed != expected:
+                problems.append(f"{name} installed {installed}, expected {expected}")
+
+    if problems:
+        return False, "; ".join(problems)
+    return True, f"{len(roles)} roles and {len(collections)} collections match roles/requirements.yml"
 
 
 def count_positive_stdout_hosts(output):
@@ -113,15 +167,7 @@ def main():
         "ansible-playbook on PATH" if shutil.which("ansible-playbook") else "missing ansible-playbook",
     )
 
-    galaxy_marker = os.path.join(root, "roles", "galaxy")
-    check(
-        checks,
-        "galaxy_dependencies_installed",
-        os.path.isdir(galaxy_marker) and bool(os.listdir(galaxy_marker)),
-        "roles/galaxy populated"
-        if os.path.isdir(galaxy_marker) and os.listdir(galaxy_marker)
-        else "run ./scripts/setup.sh to install Ansible Galaxy requirements",
-    )
+    check(checks, "galaxy_dependencies_installed", *check_galaxy_dependencies(root))
 
     kubespray_marker = os.path.join(root, "submodules", "kubespray", "cluster.yml")
     check(
