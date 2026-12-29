@@ -87,6 +87,13 @@ esac
 
 # Create virtual environment and install python dependencies
 if command -v virtualenv &> /dev/null ; then
+    # Both pinned Ansible packages require Python 3.10+ on the controller.
+    if ! "${PYTHON_BIN}" -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
+        echo "ERROR: The Ansible controller requires Python 3.10 or newer. Check '${PYTHON_BIN}'." >&2
+        echo "Set PYTHON_BIN to a compatible interpreter, e.g. PYTHON_BIN=/usr/bin/python3.12 ./scripts/setup.sh" >&2
+        exit 1
+    fi
+
     sudo mkdir -p "${VENV_DIR}"
     sudo chown -R $(id -u):$(id -g) "${VENV_DIR}"
     deactivate nondestructive &> /dev/null
