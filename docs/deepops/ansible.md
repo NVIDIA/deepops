@@ -12,6 +12,9 @@ Ansible is a tool that automates the configuration of systems.
   - [Ansible Usage](#ansible-usage)
     - [Useful commands](#useful-commands)
   - [Ansible Troubleshooting](#ansible-troubleshooting)
+    - [Galaxy downloads fail during setup](#galaxy-downloads-fail-during-setup)
+    - [SSH connection](#ssh-connection)
+    - [Fact cache inconsistencies](#fact-cache-inconsistencies)
   - [Reference Documentation](#reference-documentation)
 
 Install Ansible on any system which can access target nodes via SSH. This can be a laptop, small virtual machine, or cluster management server. This system is known in these docs as the provisioning node.
@@ -129,7 +132,33 @@ Show host vars: `ansible all -m debug -a 'var=hostvars'`
 
 ## Ansible Troubleshooting
 
-_SSH Connection_
+### Galaxy downloads fail during setup
+
+If setup reports an HTTP 503 from Galaxy or a role that `was NOT installed`,
+stop before running playbooks. The Ansible executable can work even when
+the checkout is missing roles or using older bundled collections.
+Keep a working installation intact while investigating. Running setup again
+can overwrite it because the installer uses `--force`.
+
+From the repository root, activate the DeepOps environment and inspect the
+local paths. Compare the versions under those paths with
+[`roles/requirements.yml`](../../roles/requirements.yml). Ignore entries
+listed under other paths such as Python's site-packages.
+
+```bash
+source /opt/deepops/env/bin/activate
+ansible-galaxy role list -p "$PWD/roles/galaxy"
+ansible-galaxy collection list -p "$PWD/collections"
+```
+
+For a service outage, retry setup in a fresh checkout once the service is
+available and trusted, or use [verified offline collection archives](../airgap/galaxy-collections.md).
+Check the roles separately and include any site requirements in
+`config/requirements.yml`. If you suspect a compromised download, preserve
+the original files and logs for investigation. Matching version numbers
+alone cannot establish file integrity.
+
+### SSH connection
 
 Ansible is configured by default in DeepOps to use SSH multiplexing to speed up connections. If a target system changes and you have a persistent connection (the default length is 30m), you may need to clean up the control socket to prevent connection errors:
 
@@ -137,7 +166,7 @@ Ansible is configured by default in DeepOps to use SSH multiplexing to speed up 
 find ~/.ssh -type s -delete
 ```
 
-_Fact cache inconsistencies_
+### Fact cache inconsistencies
 
 By default Ansible caches facts about hosts for 24h to speed up provisioning. If a host's details change in that amount of time, you'll want to flush the fact cache so that Ansible will re-collect information about the host.
 
