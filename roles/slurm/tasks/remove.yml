@@ -61,6 +61,28 @@
     - slurmdbd.service
   when: item in ansible_facts.services
 
+# With cgroup v2, slurmd runs "slurmstepd infinity" in a systemd scope of its
+# own (slurmstepd.scope, or <NodeName>_slurmstepd.scope when Slurm is built
+# with --enable-multiple-slurmd) so that job steps survive a slurmd restart.
+# Stopping slurmd leaves that scope running, with the slurmstepd binary that
+# is deleted below still open. Stop it now that slurmd is down; this also ends
+# any job step that is still running. A host without the scope (cgroup v1, or
+# a repeated run) has nothing to stop. Each stopped unit is printed, so the
+# task reports a change only when it stopped one.
+- name: stop the slurmstepd scope that slurmd leaves running
+  shell: |
+    set -euo pipefail
+    units=$(systemctl list-units --type=scope --plain --no-legend --no-pager \
+      '*slurmstepd.scope' | awk '{ print $1 }')
+    for unit in $units; do
+      systemctl stop -- "$unit"
+      echo "$unit"
+    done
+  args:
+    executable: /bin/bash
+  register: slurm_remove_stepd_scopes
+  changed_when: slurm_remove_stepd_scopes.stdout | length > 0
+
 # PAM first: pam.d must not point at pam_slurm_adopt.so once it is deleted.
 # A host without sshd or with a minimal PAM setup may lack these files; skip
 # a missing file, but fail when a file that is there cannot be changed.

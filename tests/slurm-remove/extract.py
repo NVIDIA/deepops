@@ -12,6 +12,7 @@ Usage:
   extract.py body TASKS_FILE TASK_NAME               # print the raw shell body
   extract.py env-keys TASKS_FILE TASK_NAME           # print environment: keys
   extract.py task TASKS_FILE TASK_NAME               # print the task as a YAML list
+  extract.py names TASKS_FILE                        # print the task names in order
 """
 import json
 import shlex
@@ -21,10 +22,14 @@ import jinja2
 import yaml
 
 
-def find_task(tasks_file, name):
+def load_tasks(tasks_file):
     with open(tasks_file, encoding="utf-8") as f:
         tasks = yaml.safe_load(f) or []
-    matches = [t for t in tasks if isinstance(t, dict) and t.get("name") == name]
+    return [t for t in tasks if isinstance(t, dict)]
+
+
+def find_task(tasks_file, name):
+    matches = [t for t in load_tasks(tasks_file) if t.get("name") == name]
     if len(matches) != 1:
         sys.exit(f"{tasks_file}: expected one task named {name!r}, found {len(matches)}")
     return matches[0]
@@ -56,6 +61,9 @@ def runnable(task, variables):
 
 
 def main(argv):
+    if len(argv) == 2 and argv[0] == "names":
+        sys.stdout.write("".join(f"{t.get('name', '')}\n" for t in load_tasks(argv[1])))
+        return
     if len(argv) < 3:
         sys.exit(__doc__)
     mode, tasks_file, name = argv[0], argv[1], argv[2]
