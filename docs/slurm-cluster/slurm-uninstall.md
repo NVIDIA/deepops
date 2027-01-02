@@ -125,6 +125,9 @@ not try to keep them registered.
 
 ```bash
 systemctl disable --now slurmd slurmctld slurmdbd 2>/dev/null
+# With cgroup v2, slurmd leaves "slurmstepd infinity" running in its own scope
+# (<NodeName>_slurmstepd.scope if Slurm was built with --enable-multiple-slurmd):
+systemctl stop slurmstepd.scope 2>/dev/null
 systemctl disable --now docker.slurm-exporter docker.node-exporter \
   docker.dcgm-exporter docker.prometheus docker.grafana docker.alertmanager 2>/dev/null
 # Only if no other workload uses this authentication service:

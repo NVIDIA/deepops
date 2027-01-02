@@ -25,6 +25,8 @@ remove_yml="${REMOVE_YML:-$repo/roles/slurm/tasks/remove.yml}"
 list_task='remove the files listed by the build archive'
 make_task='uninstall Slurm and pam_slurm_adopt with the build tree'
 guard_task='check the directories that are removed recursively'
+services_task='stop and disable the Slurm services'
+scope_task='stop the slurmstepd scope that slurmd leaves running'
 
 work="$(mktemp -d)"
 hostile=/tmp/slurm-remove-files
@@ -339,6 +341,135 @@ if [ "$rc" -eq 0 ] && [ "$(tr '\n' ' ' < "$d/log")" = "top pam " ]; then
     ok "make uninstall succeeds: both uninstalls run"
 else
     no "make uninstall succeeds: both uninstalls run" "rc=$rc; ran: $(tr '\n' ' ' < "$d/log")"
+fi
+
+echo "slurmstepd scope"
+# With cgroup v2, slurmd keeps a "slurmstepd infinity" process in a systemd
+# scope of its own, and stopping slurmd leaves that scope running. A fake
+# systemctl on PATH stands in for systemd: $FAKE_UNITS lists the loaded units,
+# one per line; "list-units" prints those that match its last argument (a
+# glob, as systemctl reads it); "stop" appends the unit to $FAKE_LOG and
+# removes it from $FAKE_UNITS, or exits with $FAKE_STOP_RC when that is set.
+mkdir -p "$work/bin"
+cat > "$work/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+set -u
+case "$1" in
+    list-units)
+        pattern="${!#}"
+        while IFS= read -r unit; do
+            # shellcheck disable=SC2254
+            case "$unit" in
+                $pattern) printf '%s loaded active running %s\n' "$unit" "$unit" ;;
+            esac
+        done < "$FAKE_UNITS"
+        ;;
+    stop)
+        unit="${!#}"
+        echo "$unit" >> "$FAKE_LOG"
+        if [ -n "${FAKE_STOP_RC-}" ]; then exit "$FAKE_STOP_RC"; fi
+        grep -vxF -- "$unit" "$FAKE_UNITS" > "$FAKE_UNITS.new"
+        mv "$FAKE_UNITS.new" "$FAKE_UNITS"
+        ;;
+    *)
+        echo "fake systemctl: unexpected arguments: $*" >&2
+        exit 64
+        ;;
+esac
+EOF
+chmod +x "$work/bin/systemctl"
+
+# $1 = case name, rest = the loaded units; prints the case directory
+new_scope_case() {
+    local d="$work/scope-$1"
+    shift
+    mkdir -p "$d"
+    : > "$d/units"
+    if [ "$#" -gt 0 ]; then printf '%s\n' "$@" > "$d/units"; fi
+    : > "$d/log"
+    printf '%s\n' "$d"
+}
+
+# Run the scope task against the fake systemctl. Sets rc and out.
+# $1 = case directory, $2 = exit status of "systemctl stop" (optional)
+run_scope() {
+    out="$(PATH="$work/bin:$PATH" FAKE_UNITS="$1/units" FAKE_LOG="$1/log" \
+        FAKE_STOP_RC="${2-}" bash "$work/scope-task.sh" 2>&1)"
+    rc=$?
+}
+
+# $1 = file; its lines joined with spaces
+joined() { tr '\n' ' ' < "$1"; }
+
+if ! python3 "$here/extract.py" script "$remove_yml" "$scope_task" '{}' \
+        > "$work/scope-task.sh" 2> "$work/scope-task.err"; then
+    no "scope: remove.yml stops the slurmstepd scope" "$(cat "$work/scope-task.err")"
+else
+    ok "scope: remove.yml stops the slurmstepd scope"
+
+    names="$(python3 "$here/extract.py" names "$remove_yml")"
+    position() { printf '%s\n' "$names" | grep -nxF -- "$1" | cut -d: -f1; }
+    services_at="$(position "$services_task")"
+    scope_at="$(position "$scope_task")"
+    list_at="$(position "$list_task")"
+    if [ "${services_at:-0}" -gt 0 ] && [ "${services_at:-0}" -lt "$scope_at" ] \
+        && [ "$scope_at" -lt "${list_at:-0}" ]; then
+        ok "scope: stopped after slurmd and before the Slurm files are removed"
+    else
+        no "scope: stopped after slurmd and before the Slurm files are removed" \
+            "task positions: services ${services_at:-none}, scope $scope_at, file list ${list_at:-none}"
+    fi
+
+    d="$(new_scope_case running slurmstepd.scope session-3.scope docker-0123.scope)"
+    run_scope "$d"
+    if [ "$rc" -eq 0 ] && [ "$(joined "$d/log")" = "slurmstepd.scope " ]; then
+        ok "running scope: it is stopped"
+    else
+        no "running scope: it is stopped" "rc=$rc; stopped: $(joined "$d/log"); $out"
+    fi
+    if [ "$(joined "$d/units")" = "session-3.scope docker-0123.scope " ]; then
+        ok "running scope: other scopes are left alone"
+    else
+        no "running scope: other scopes are left alone" "left: $(joined "$d/units")"
+    fi
+    if [ "$out" = slurmstepd.scope ]; then
+        ok "running scope: the stopped unit is printed, so the task reports a change"
+    else
+        no "running scope: the stopped unit is printed, so the task reports a change" "printed: $out"
+    fi
+    : > "$d/log"
+    run_scope "$d"
+    if [ "$rc" -eq 0 ] && [ ! -s "$d/log" ] && [ -z "$out" ]; then
+        ok "running scope: a rerun stops nothing and prints nothing"
+    else
+        no "running scope: a rerun stops nothing and prints nothing" "rc=$rc; stopped: $(joined "$d/log"); $out"
+    fi
+
+    # Slurm built with --enable-multiple-slurmd names the scope after the node.
+    d="$(new_scope_case multiple node1_slurmstepd.scope node2_slurmstepd.scope session-3.scope)"
+    run_scope "$d"
+    if [ "$rc" -eq 0 ] && [ "$(joined "$d/log")" = "node1_slurmstepd.scope node2_slurmstepd.scope " ]; then
+        ok "multiple slurmd: every node's scope is stopped"
+    else
+        no "multiple slurmd: every node's scope is stopped" "rc=$rc; stopped: $(joined "$d/log"); $out"
+    fi
+
+    # cgroup v1, or a host that never ran slurmd.
+    d="$(new_scope_case none session-3.scope)"
+    run_scope "$d"
+    if [ "$rc" -eq 0 ] && [ ! -s "$d/log" ] && [ -z "$out" ]; then
+        ok "no scope: nothing is stopped and the task succeeds"
+    else
+        no "no scope: nothing is stopped and the task succeeds" "rc=$rc; stopped: $(joined "$d/log"); $out"
+    fi
+
+    d="$(new_scope_case stopfails slurmstepd.scope)"
+    run_scope "$d" 1
+    if [ "$rc" -ne 0 ]; then
+        ok "stop fails: the task fails"
+    else
+        no "stop fails: the task fails" "rc=0; $out"
+    fi
 fi
 
 echo "paths removed recursively"
